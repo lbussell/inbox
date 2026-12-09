@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "Inbox (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "Inbox (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}
