@@ -1,0 +1,99 @@
+using Inbox.Models;
+using Inbox.UI.Shared;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Reactor.Input;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Windows.System;
+using static Microsoft.UI.Reactor.Factories;
+
+namespace Inbox.UI.List;
+
+internal sealed record ThreadListProps(
+    IReadOnlyList<NotificationThread> Threads,
+    string? SelectedThreadId,
+    bool IsNarrowLayout,
+    bool IsCompactDensity,
+    string TrimmedQuery,
+    DateTimeOffset Now,
+    ElementRef<ListView> ListRef,
+    Action<string> OnSelectThread,
+    Action<string, bool> OnToggleMute,
+    Action<string, bool> OnToggleArchive);
+
+/// <summary>
+/// Virtualized thread list built on Reactor's templated ListView<T>, giving native Windows 11
+/// selection indicator styling, keyboard navigation, and per-row context menus with zero manual
+/// ContainerContentChanging or Style hacks.
+/// </summary>
+internal sealed class ThreadList : Component<ThreadListProps>
+{
+    public override Element Render()
+    {
+        var p = Props;
+        var selectedIdx = -1;
+        if (!p.IsNarrowLayout && p.SelectedThreadId is not null)
+        {
+            for (var i = 0; i < p.Threads.Count; i++)
+            {
+                if (p.Threads[i].Id == p.SelectedThreadId)
+                {
+                    selectedIdx = i;
+                    break;
+                }
+            }
+        }
+
+        var listView = ListView(
+                p.Threads,
+                keySelector: t => t.Id,
+                viewBuilder: (thread, idx) =>
+                    ThreadRow.Build(thread, p.Now, p.IsCompactDensity, p.IsNarrowLayout, p.TrimmedQuery)
+                        .WithContextFlyout(MenuItems(
+                            ThreadActions.BuildContextMenu(thread, p.OnToggleMute, p.OnToggleArchive)))
+                        .PositionInSet(idx + 1, p.Threads.Count)
+                        .AutomationId($"ThreadItem_{thread.Id}")
+                        .AutomationName(ThreadRow.AccessibleName(thread, p.Now))) with
+            {
+                SelectionMode = p.IsNarrowLayout
+                    ? ListViewSelectionMode.None
+                    : ListViewSelectionMode.Single,
+                SelectedIndex = selectedIdx,
+                OnSelectedIndexChanged = idx =>
+                {
+                    if (!p.IsNarrowLayout && idx >= 0 && idx < p.Threads.Count)
+                    {
+                        var thread = p.Threads[idx];
+                        if (thread.Id != p.SelectedThreadId)
+                        {
+                            p.OnSelectThread(thread.Id);
+                        }
+                    }
+                },
+                OnItemClick = thread =>
+                {
+                    if (p.IsNarrowLayout && thread is not null)
+                    {
+                        p.OnSelectThread(thread.Id);
+                    }
+                },
+            };
+
+        return listView
+            .Ref(p.ListRef)
+            .Padding(4, 4, 4, 8)
+            .OnPreviewKeyDown((_, e) =>
+            {
+                if (e.Key == VirtualKey.Delete &&
+                    selectedIdx >= 0 && selectedIdx < p.Threads.Count &&
+                    !p.Threads[selectedIdx].IsArchived)
+                {
+                    p.OnToggleArchive(p.Threads[selectedIdx].Id, true);
+                    e.Handled = true;
+                }
+            })
+            .AutomationId("NotificationListView")
+            .AutomationName("Unified notifications list");
+    }
+}

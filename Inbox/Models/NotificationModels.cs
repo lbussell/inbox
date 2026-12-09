@@ -21,14 +21,6 @@ public enum ActivitySortOrder
     NewestFirst = 1,
 }
 
-public enum ActivityEventKind
-{
-    Standard = 0,
-    Approved = 1,
-    CheckPassed = 2,
-    CheckFailed = 3,
-}
-
 public sealed record Participant(
     string DisplayName,
     string Handle);
@@ -39,8 +31,7 @@ public sealed record ActivityEvent(
     Participant Actor,
     DateTimeOffset Timestamp,
     string Headline,
-    string Body,
-    ActivityEventKind Kind = ActivityEventKind.Standard);
+    string Body);
 
 public sealed record NotificationThread(
     string Id,
@@ -51,14 +42,23 @@ public sealed record NotificationThread(
     bool IsArchived,
     bool IsMuted)
 {
-    public string SummaryPreview
+    private string? _summaryPreview;
+
+    public string SummaryPreview => _summaryPreview ??= BuildSummaryPreview(Activities);
+
+    private static string BuildSummaryPreview(ActivityEvent[] activities)
     {
-        get
+        ActivityEvent? latest = null;
+        foreach (var item in activities)
         {
-            var latest = Activities.OrderByDescending(a => a.Timestamp).FirstOrDefault();
-            if (latest is null) return "";
-            var singleLine = string.Join(" ", latest.Body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-            return $"{latest.Actor.DisplayName}: {singleLine}";
+            if (latest is null || item.Timestamp > latest.Timestamp)
+            {
+                latest = item;
+            }
         }
+
+        if (latest is null) return "";
+        var singleLine = string.Join(" ", latest.Body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        return $"{latest.Actor.DisplayName}: {singleLine}";
     }
 }

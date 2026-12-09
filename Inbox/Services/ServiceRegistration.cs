@@ -26,6 +26,7 @@ public static class ServiceRegistration
     {
         // Replace MockNotificationService with the real unified provider aggregator when ready.
         services.AddSingleton<INotificationService, MockNotificationService>();
+        services.AddSingleton<ISettingsStore, LocalSettingsStore>();
         return services;
     }
 }
