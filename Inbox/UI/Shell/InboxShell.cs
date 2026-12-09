@@ -3,7 +3,6 @@ using Inbox.Services;
 using Inbox.State;
 using Inbox.UI.Detail;
 using Inbox.UI.List;
-using Inbox.UI.Shared;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Input;
 using Microsoft.UI.Reactor;
@@ -12,36 +11,19 @@ using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Windows.System;
-using Windows.UI.ViewManagement;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Shell;
 
-internal sealed class InboxShell : InboxComponent
+internal sealed partial class InboxShell : InboxComponent
 {
     private const string SettingCompact = "InboxCompactDensity";
     private const string SettingSortOrder = "InboxSortOrder";
 
-    private sealed class ShellHandlers
-    {
-        public Action<string> SelectThread = _ => { };
-        public Action<string, bool> ToggleArchive = (_, _) => { };
-        public Action<string, bool> ToggleMute = (_, _) => { };
-        public Action UndoArchive = () => { };
-        public Action FocusSearch = () => { };
-        public Action ToggleNarrowSearch = () => { };
-        public Action NavigateBack = () => { };
-        public Action<bool> CyclePaneFocus = _ => { };
-        public Action DismissMutationError = () => { };
-        public bool CanNarrowBack;
-    }
-
     public override Element Render()
     {
         var services = UseContext(ServiceRegistration.ServicesContext);
-        var queryCache = UseContext(AppContexts.QueryCache);
         var notificationService = services.GetRequiredService<INotificationService>();
         var settingsStore = services.GetRequiredService<ISettingsStore>();
         var currentWindow = UseWindow();
@@ -58,190 +40,111 @@ internal sealed class InboxShell : InboxComponent
         var (isCompactDensity, setIsCompactDensity) = UseSetting(settingsStore, SettingCompact, false);
         var (sortOrder, setSortOrder) = UseSetting(settingsStore, SettingSortOrder, ActivitySortOrder.Chronological);
         var (uiState, dispatch) = UseReducer<InboxUiState, InboxAction>(InboxReducer.Reduce, InboxUiState.Initial);
-        var (reloadNonce, bumpReload) = UseReducer(0);
-
-#if DEBUG
-        var (observedExternalTheme, setObservedExternalTheme) = UseState<ElementTheme?>(null);
-        var observedExternalThemeRef = UseRef<ElementTheme?>(null);
-        observedExternalThemeRef.Current = observedExternalTheme;
-#endif
 
         var searchBoxRef = this.UseElementRef<AutoSuggestBox>();
         var listViewRef = this.UseElementRef<ListView>();
         var detailFocusRef = this.UseElementRef<Control>();
         var currentWindowRef = UseRef<ReactorWindow?>(null);
         currentWindowRef.Current = currentWindow;
-        var handlersRef = UseRef(new ShellHandlers());
+        var canNarrowBackRef = UseRef(false);
 
-        // Reload via deps nonce so Retry / F5 always recover from AsyncValue.Error as well as Data.
-        UseEffect(() =>
-        {
-            void OnThreadsChanged() => bumpReload(n => n + 1);
-            notificationService.ThreadsChanged += OnThreadsChanged;
-            return () => notificationService.ThreadsChanged -= OnThreadsChanged;
-        }, notificationService);
-
-        var threadsResource = UseResource(
-            ct => notificationService.GetThreadsAsync(ct),
-            queryCache,
-            [notificationService, reloadNonce]);
-
-        var threads = threadsResource.Match(
-            loading: () => Array.Empty<NotificationThread>(),
-            loaded: data => data,
-            error: _ => Array.Empty<NotificationThread>(),
-            reloading: previous => previous);
-
-        var isLoading = threadsResource is AsyncValue<IReadOnlyList<NotificationThread>>.Loading;
-        var isReloading = threadsResource is AsyncValue<IReadOnlyList<NotificationThread>>.Reloading;
-        var loadError = threadsResource is AsyncValue<IReadOnlyList<NotificationThread>>.Error err
-            ? err.Exception.Message
-            : null;
-
-        // Separate mutations so Archive/Mute errors appear in a dismissible InfoBar instead of hiding the list.
-        // No InvalidateKeys needed: service.ThreadsChanged already bumps reloadNonce once on success.
-        var archiveMutation = UseMutation<(string Id, bool IsArchived, string? RevertSelectionId), bool>(
-            async (args, ct) =>
+        var data = UseInboxData(
+            notificationService,
+            onArchiveError: (failedId, revertSelectionId) =>
             {
-                await notificationService.SetArchivedAsync(args.Id, args.IsArchived, ct);
-                return true;
-            },
-            new MutationOptions<(string Id, bool IsArchived, string? RevertSelectionId), bool>
-            {
-                OnError = (_, args) =>
+                dispatch(new InboxAction.ClearLastArchived(failedId));
+                if (revertSelectionId is not null)
                 {
-                    if (args.RevertSelectionId is not null)
-                    {
-                        dispatch(new InboxAction.SetSelectedId(args.RevertSelectionId));
-                    }
-                },
+                    dispatch(new InboxAction.SetSelectedId(revertSelectionId));
+                }
             });
-
-        var muteMutation = UseMutation<(string Id, bool IsMuted), bool>(
-            async (args, ct) =>
-            {
-                await notificationService.SetMutedAsync(args.Id, args.IsMuted, ct);
-                return true;
-            });
-
-        var mutationError = archiveMutation.Error?.Message ?? muteMutation.Error?.Message;
 
         var visibleThreads = UseMemo(
-            () => ThreadSearch.Filter(threads, uiState.ActiveFilter, uiState.ActiveSourceFilter, uiState.SearchQuery),
-            threads,
+            () => ThreadSearch.Filter(data.Threads, uiState.ActiveFilter, uiState.ActiveSourceFilter, uiState.SearchQuery),
+            data.Threads,
             uiState.ActiveFilter,
             uiState.ActiveSourceFilter?.ToString() ?? "",
             uiState.SearchQuery);
 
-        var effectiveSelectedId = uiState.SelectedThreadId;
-        if (visibleThreads.Count > 0 &&
-            (effectiveSelectedId is null || !visibleThreads.Any(t => t.Id == effectiveSelectedId)))
-        {
-            effectiveSelectedId = visibleThreads[0].Id;
-        }
-        else if (visibleThreads.Count == 0)
-        {
-            effectiveSelectedId = null;
-        }
-
+        var effectiveSelectedId = InboxSelectors.ResolveSelectedId(visibleThreads, uiState.SelectedThreadId);
         var selectedThread = effectiveSelectedId is not null
             ? visibleThreads.FirstOrDefault(t => t.Id == effectiveSelectedId)
             : null;
 
-        static void EnqueueFocus(Func<Control?> getTarget)
-        {
-            var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-            dq?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
-            {
-                getTarget()?.Focus(FocusState.Programmatic);
-            });
-        }
+        var canNarrowBack = !isWideLayout && uiState.NarrowShowDetail && selectedThread is not null;
+        canNarrowBackRef.Current = canNarrowBack;
 
-        // Refresh latest-render handler implementations in the ref so memoized delegates stay stable.
-        var h = handlersRef.Current;
-        h.CanNarrowBack = !isWideLayout && uiState.NarrowShowDetail;
-
-        h.FocusSearch = () =>
+        // Stable identity callbacks so child Component<TProps> can skip unnecessary re-renders.
+        var focusSearch = UseStableCallback(() =>
         {
             if (!isWideLayout && !uiState.NarrowSearchOpen)
             {
                 dispatch(new InboxAction.SetNarrowSearchOpen(true));
             }
-            EnqueueFocus(() => searchBoxRef.Current);
-        };
+            PaneFocus.Enqueue(() => searchBoxRef.Current);
+        });
 
-        h.ToggleNarrowSearch = () =>
+        var toggleNarrowSearch = UseStableCallback(() =>
         {
             if (uiState.NarrowSearchOpen)
                 dispatch(new InboxAction.SetNarrowSearchOpen(false));
             else
-                h.FocusSearch();
-        };
+                focusSearch();
+        });
 
-        h.SelectThread = id =>
+        var selectThread = UseStableCallback<string>(id =>
         {
             dispatch(new InboxAction.SelectThread(id, !isWideLayout));
             if (!isWideLayout)
             {
-                EnqueueFocus(() => detailFocusRef.Current);
+                PaneFocus.Enqueue(() => detailFocusRef.Current);
             }
-        };
+        });
 
-        h.ToggleMute = (id, muted) => _ = muteMutation.RunAsync((id, muted));
-
-        h.ToggleArchive = (id, isArchived) =>
+        var toggleMute = UseStableCallback<string, bool>((id, muted) =>
         {
-            var title = threads.FirstOrDefault(t => t.Id == id)?.Title ?? "Notification";
-            string? nextSelectionId = null;
-            if (id == effectiveSelectedId && visibleThreads.Count > 1)
-            {
-                for (var i = 0; i < visibleThreads.Count; i++)
-                {
-                    if (visibleThreads[i].Id == id)
-                    {
-                        nextSelectionId = i + 1 < visibleThreads.Count
-                            ? visibleThreads[i + 1].Id
-                            : visibleThreads[i - 1].Id;
-                        break;
-                    }
-                }
-            }
+            var title = data.Threads.FirstOrDefault(t => t.Id == id)?.Title ?? "Notification";
+            data.RunMute(id, muted);
+            announce.Announce(muted ? $"Muted {title}." : $"Unmuted {title}.");
+        });
 
-            if (isArchived)
-            {
-                dispatch(new InboxAction.RecordArchived(id, nextSelectionId, isWideLayout));
-                announce.Announce($"Archived {title}. Press Ctrl+Z to undo.");
-            }
-            else
-            {
-                dispatch(new InboxAction.ClearLastArchived(id));
-                announce.Announce($"Restored {title} to Inbox.");
-            }
+        var toggleArchive = UseStableCallback<string, bool>((id, isArchived) =>
+        {
+            var title = data.Threads.FirstOrDefault(t => t.Id == id)?.Title ?? "Notification";
+            var nextSelectionId = InboxSelectors.FindNextSelectionAfterRemoval(
+                visibleThreads,
+                id,
+                effectiveSelectedId);
 
-            _ = archiveMutation.RunAsync((id, isArchived, effectiveSelectedId));
-            EnqueueFocus(() => listViewRef.Current);
-        };
+            dispatch(new InboxAction.ThreadRemovedFromView(id, nextSelectionId, isWideLayout, isArchived));
+            announce.Announce(isArchived
+                ? $"Archived {title}. Press Ctrl+Z to undo."
+                : $"Restored {title} to Inbox.");
 
-        h.UndoArchive = () =>
+            data.RunArchive(id, isArchived, effectiveSelectedId);
+            PaneFocus.Enqueue(() => listViewRef.Current);
+        });
+
+        var undoArchive = UseStableCallback(() =>
         {
             if (uiState.LastArchivedId is not { } undoId) return;
-            var title = threads.FirstOrDefault(t => t.Id == undoId)?.Title ?? "Notification";
+            var title = data.Threads.FirstOrDefault(t => t.Id == undoId)?.Title ?? "Notification";
             dispatch(new InboxAction.ClearLastArchived(undoId));
             dispatch(new InboxAction.SetSelectedId(undoId));
-            _ = archiveMutation.RunAsync((undoId, false, null));
+            data.RunArchive(undoId, false, null);
             announce.Announce($"Restored {title} to Inbox.");
-            EnqueueFocus(() => listViewRef.Current);
-        };
+            PaneFocus.Enqueue(() => listViewRef.Current);
+        });
 
-        h.NavigateBack = () =>
+        var navigateBack = UseStableCallback(() =>
         {
             dispatch(new InboxAction.CloseNarrowDetail());
-            EnqueueFocus(() => listViewRef.Current);
-        };
+            PaneFocus.Enqueue(() => listViewRef.Current);
+        });
 
-        h.CyclePaneFocus = reverse =>
+        var cyclePaneFocus = UseStableCallback<bool>(reverse =>
         {
-            var targets = new List<Control>();
+            var targets = new List<Control>(3);
             if (searchBoxRef.Current is { } sb && (isWideLayout || uiState.NarrowSearchOpen))
                 targets.Add(sb);
             if (listViewRef.Current is { } lv && (isWideLayout || !uiState.NarrowShowDetail))
@@ -249,71 +152,39 @@ internal sealed class InboxShell : InboxComponent
             if (detailFocusRef.Current is { } df && (isWideLayout || uiState.NarrowShowDetail))
                 targets.Add(df);
 
-            if (targets.Count == 0) return;
+            PaneFocus.Cycle(currentWindowRef.Current, targets, reverse);
+        });
 
-            var xamlRoot = (currentWindowRef.Current ?? ReactorApp.PrimaryWindow)?.NativeWindow.Content?.XamlRoot;
-            var focused = xamlRoot is not null
-                ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot) as DependencyObject
-                : null;
-            var currentIdx = -1;
-            if (focused is not null)
-            {
-                for (var i = 0; i < targets.Count; i++)
-                {
-                    if (IsDescendantOrSelf(focused, targets[i]))
-                    {
-                        currentIdx = i;
-                        break;
-                    }
-                }
-            }
-
-            var nextIdx = currentIdx < 0
-                ? 0
-                : (currentIdx + (reverse ? -1 : 1) + targets.Count) % targets.Count;
-            targets[nextIdx].Focus(FocusState.Programmatic);
-        };
-
-        h.DismissMutationError = () =>
-        {
-            archiveMutation.Reset();
-            muteMutation.Reset();
-        };
-
-        // Stable identity callbacks & commands built via UseMemo so child Component<TProps> can skip renders.
+        var onSearchQueryChanged = UseMemo<Action<string>>(() => q => dispatch(new InboxAction.SetSearchQuery(q)));
         var actions = UseMemo(() => new InboxActions(
-            SelectThread: id => handlersRef.Current.SelectThread(id),
+            SelectThread: selectThread,
             SetFilter: f => dispatch(new InboxAction.SetFilter(f)),
             SetSourceFilter: s => dispatch(new InboxAction.SetSourceFilter(s)),
             ClearFilters: () => dispatch(new InboxAction.ClearFilters()),
-            ToggleMute: (id, muted) => handlersRef.Current.ToggleMute(id, muted),
-            ToggleArchive: (id, archived) => handlersRef.Current.ToggleArchive(id, archived),
+            ToggleMute: toggleMute,
+            ToggleArchive: toggleArchive,
             SetSortOrder: setSortOrder));
 
-        var onSearchQueryChanged = UseMemo<Action<string>>(() => q => dispatch(new InboxAction.SetSearchQuery(q)));
-        var onToggleNarrowSearch = UseMemo<Action>(() => () => handlersRef.Current.ToggleNarrowSearch());
-        var onNavigateBack = UseMemo<Action>(() => () => handlersRef.Current.NavigateBack());
-        var onDismissMutationError = UseMemo<Action>(() => () => handlersRef.Current.DismissMutationError());
-
+        // Declarative keyboard commands built via UseMemo (sync commands don't need UseCommand hook slots).
         var refreshCommand = UseMemo(() => new Command
         {
             Label = "Refresh",
             Accelerator = Accelerator(VirtualKey.F5, VirtualKeyModifiers.None),
-            Execute = () => bumpReload(n => n + 1),
+            Execute = data.Reload,
         });
 
         var searchCommand = UseMemo(() => new Command
         {
             Label = "Search",
             Accelerator = Accelerator(VirtualKey.F, VirtualKeyModifiers.Control),
-            Execute = () => handlersRef.Current.FocusSearch(),
+            Execute = focusSearch,
         });
 
         var searchAltCommand = UseMemo(() => new Command
         {
             Label = "Search",
             Accelerator = Accelerator(VirtualKey.E, VirtualKeyModifiers.Control),
-            Execute = () => handlersRef.Current.FocusSearch(),
+            Execute = focusSearch,
         });
 
         var canUndo = uiState.LastArchivedId is not null;
@@ -322,68 +193,41 @@ internal sealed class InboxShell : InboxComponent
             Label = "Undo archive",
             Accelerator = Accelerator(VirtualKey.Z, VirtualKeyModifiers.Control),
             CanExecute = canUndo,
-            Execute = () => handlersRef.Current.UndoArchive(),
+            Execute = undoArchive,
         }, canUndo);
 
         var nextPaneCommand = UseMemo(() => new Command
         {
             Label = "Next pane",
             Accelerator = Accelerator(VirtualKey.F6, VirtualKeyModifiers.None),
-            Execute = () => handlersRef.Current.CyclePaneFocus(false),
+            Execute = () => cyclePaneFocus(false),
         });
 
         var prevPaneCommand = UseMemo(() => new Command
         {
             Label = "Previous pane",
             Accelerator = Accelerator(VirtualKey.F6, VirtualKeyModifiers.Shift),
-            Execute = () => handlersRef.Current.CyclePaneFocus(true),
+            Execute = () => cyclePaneFocus(true),
         });
 
-        var canNarrowBack = !isWideLayout && uiState.NarrowShowDetail;
         var backCommand = UseMemo(() => new Command
         {
             Label = "Back",
             Accelerator = Accelerator(VirtualKey.Left, VirtualKeyModifiers.Menu),
             CanExecute = canNarrowBack,
-            Execute = () => handlersRef.Current.NavigateBack(),
+            Execute = navigateBack,
         }, canNarrowBack);
 
         var searchWidth = isUltrawideLayout ? 440 : isLargeLayout ? 380 : 280;
         var listWidth = isUltrawideLayout ? 440 : isLargeLayout ? 380 : 340;
         var detailAvailableWidth = isWideLayout ? Math.Max(320, windowWidth - listWidth) : windowWidth;
+        var useSourceDropdown = InboxSelectors.ShouldUseSourceDropdown(
+            selectedThread,
+            detailAvailableWidth,
+            !isWideLayout,
+            textScaleFactor);
 
-        var titleBarTheme = WindowTitleBarTheme.UseDefaultAppMode;
-#if DEBUG
-        titleBarTheme = observedExternalTheme switch
-        {
-            ElementTheme.Dark => WindowTitleBarTheme.Dark,
-            ElementTheme.Light => WindowTitleBarTheme.Light,
-            _ => WindowTitleBarTheme.UseDefaultAppMode,
-        };
-
-        // Reset any Debug DevTools theme pin back to Default when Windows OS colors actually change.
-        UseEffect(() =>
-        {
-            var uiSettings = new UISettings();
-            void OnColorValuesChanged(UISettings _, object __)
-            {
-                if (observedExternalThemeRef.Current is null) return;
-                var dq = Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread();
-                void Reset()
-                {
-                    if ((currentWindowRef.Current ?? ReactorApp.PrimaryWindow)?.NativeWindow.Content is FrameworkElement wc)
-                    {
-                        wc.RequestedTheme = ElementTheme.Default;
-                    }
-                    setObservedExternalTheme(null);
-                }
-                if (dq is not null && !dq.HasThreadAccess) dq.TryEnqueue(Reset);
-                else Reset();
-            }
-            uiSettings.ColorValuesChanged += OnColorValuesChanged;
-            return () => uiSettings.ColorValuesChanged -= OnColorValuesChanged;
-        }, Array.Empty<object>());
-#endif
+        var (titleBarTheme, wireDevtoolsTheme) = UseDevtoolsThemeSync(currentWindowRef);
 
         var titleBar = Component<InboxTitleBar, InboxTitleBarProps>(
             new InboxTitleBarProps(
@@ -392,9 +236,9 @@ internal sealed class InboxShell : InboxComponent
                 IsWideLayout: isWideLayout,
                 SearchWidth: searchWidth,
                 NarrowSearchOpen: uiState.NarrowSearchOpen,
-                OnToggleNarrowSearch: onToggleNarrowSearch,
+                OnToggleNarrowSearch: toggleNarrowSearch,
                 ShowBackButton: canNarrowBack,
-                OnBackRequested: onNavigateBack,
+                OnBackRequested: navigateBack,
                 IsCompactDensity: isCompactDensity,
                 OnCompactDensityChanged: setIsCompactDensity,
                 PreferredTheme: titleBarTheme,
@@ -407,11 +251,11 @@ internal sealed class InboxShell : InboxComponent
                 ActiveFilter: uiState.ActiveFilter,
                 ActiveSourceFilter: uiState.ActiveSourceFilter,
                 SearchQuery: uiState.SearchQuery,
-                IsLoading: isLoading,
-                IsReloading: isReloading,
-                LoadError: loadError,
-                MutationError: mutationError,
-                OnDismissMutationError: onDismissMutationError,
+                IsLoading: data.IsLoading,
+                IsReloading: data.IsReloading,
+                LoadError: data.LoadError,
+                MutationError: data.MutationError,
+                OnDismissMutationError: data.DismissMutationError,
                 IsNarrowLayout: !isWideLayout,
                 IsNarrowSearchOpen: uiState.NarrowSearchOpen,
                 IsCompactDensity: isCompactDensity,
@@ -420,15 +264,14 @@ internal sealed class InboxShell : InboxComponent
                 RefreshCommand: refreshCommand,
                 Actions: actions));
 
-        var detailKey = $"{selectedThread?.Id ?? (isLoading ? "loading" : "empty")}:{uiState.ActiveSourceFilter?.ToString() ?? "all"}";
+        var detailKey = $"{selectedThread?.Id ?? (data.IsLoading ? "loading" : "empty")}:{uiState.ActiveSourceFilter?.ToString() ?? "all"}";
         var detailPane = Component<NotificationDetailPane, NotificationDetailPaneProps>(
             new NotificationDetailPaneProps(
                 Thread: selectedThread,
                 InitialSourceFilter: uiState.ActiveSourceFilter,
-                IsLoading: isLoading,
+                IsLoading: data.IsLoading,
                 IsNarrowLayout: !isWideLayout,
-                AvailableWidth: detailAvailableWidth,
-                TextScaleFactor: textScaleFactor,
+                UseSourceDropdown: useSourceDropdown,
                 HasAnyVisibleThreads: visibleThreads.Count > 0,
                 SortOrder: sortOrder,
                 Now: now,
@@ -440,7 +283,7 @@ internal sealed class InboxShell : InboxComponent
             listPane,
             detailPane,
             isWideLayout,
-            uiState.NarrowShowDetail && selectedThread is not null,
+            canNarrowBack,
             listWidth);
 
         var shell = Grid(
@@ -453,31 +296,15 @@ internal sealed class InboxShell : InboxComponent
             {
                 if (el is FrameworkElement fe)
                 {
-#if DEBUG
-                    fe.ActualThemeChanged += (sender, _) =>
-                    {
-                        var actual = sender.ActualTheme;
-                        if (actual != ElementTheme.Light && actual != ElementTheme.Dark) return;
-                        var win = currentWindowRef.Current ?? ReactorApp.PrimaryWindow;
-                        if (win?.NativeWindow.Content is FrameworkElement wc && wc.ActualTheme != actual)
-                        {
-                            wc.RequestedTheme = actual;
-                            setObservedExternalTheme(actual);
-                        }
-                        else if (observedExternalThemeRef.Current is not null)
-                        {
-                            setObservedExternalTheme(actual);
-                        }
-                    };
-#endif
+                    wireDevtoolsTheme(fe);
                     fe.AddHandler(
                         UIElement.PointerPressedEvent,
                         new PointerEventHandler((_, e) =>
                         {
-                            if (handlersRef.Current.CanNarrowBack &&
+                            if (canNarrowBackRef.Current &&
                                 e.GetCurrentPoint(null).Properties.PointerUpdateKind == PointerUpdateKind.XButton1Pressed)
                             {
-                                handlersRef.Current.NavigateBack();
+                                navigateBack();
                                 e.Handled = true;
                             }
                         }),
@@ -486,34 +313,17 @@ internal sealed class InboxShell : InboxComponent
             })
             .OnPreviewKeyDown((_, e) =>
             {
-                if (e.Key == VirtualKey.Escape && handlersRef.Current.CanNarrowBack)
+                if (e.Key == VirtualKey.Escape &&
+                    canNarrowBackRef.Current &&
+                    !PaneFocus.IsTextInputFocused(currentWindowRef.Current))
                 {
-                    var xamlRoot = (currentWindowRef.Current ?? ReactorApp.PrimaryWindow)?.NativeWindow.Content?.XamlRoot;
-                    var focused = xamlRoot is not null
-                        ? Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(xamlRoot)
-                        : null;
-                    if (focused is not Microsoft.UI.Xaml.Controls.TextBox and not Microsoft.UI.Xaml.Controls.AutoSuggestBox)
-                    {
-                        handlersRef.Current.NavigateBack();
-                        e.Handled = true;
-                    }
+                    navigateBack();
+                    e.Handled = true;
                 }
             });
 
         return CommandHost(
             [refreshCommand, searchCommand, searchAltCommand, undoCommand, nextPaneCommand, prevPaneCommand, backCommand],
             shell);
-    }
-
-    private static bool IsDescendantOrSelf(DependencyObject candidate, DependencyObject ancestor)
-    {
-        for (var current = candidate; current is not null; current = VisualTreeHelper.GetParent(current))
-        {
-            if (ReferenceEquals(current, ancestor))
-            {
-                return true;
-            }
-        }
-        return false;
     }
 }

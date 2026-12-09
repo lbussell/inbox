@@ -216,17 +216,30 @@ internal static class InboxTheme
         return new Run { Text = text };
     }
 
+    private static void OnTextBlockTrimmedChanged(TextBlock tb, IsTextTrimmedChangedEventArgs _) =>
+        ToolTipService.SetToolTip(tb, tb.IsTextTrimmed ? tb.Text : null);
+
     /// <summary>
-    /// Shows a tooltip on a TextBlock only when its text is actually trimmed.
+    /// Shows a tooltip on a TextBlock only when its text is actually trimmed, cleanly unsubscribing
+    /// on unmount so pooled TextBlock instances never accumulate duplicate handlers.
     /// </summary>
     public static TextBlockElement WithTrimmedToolTip(this TextBlockElement element) =>
-        element.OnMount(el =>
-        {
-            if (el is TextBlock tb)
+        element
+            .OnMount(el =>
             {
-                void Sync() => ToolTipService.SetToolTip(tb, tb.IsTextTrimmed ? tb.Text : null);
-                tb.IsTextTrimmedChanged += (_, _) => Sync();
-                Sync();
-            }
-        });
+                if (el is TextBlock tb)
+                {
+                    tb.IsTextTrimmedChanged -= OnTextBlockTrimmedChanged;
+                    tb.IsTextTrimmedChanged += OnTextBlockTrimmedChanged;
+                    ToolTipService.SetToolTip(tb, tb.IsTextTrimmed ? tb.Text : null);
+                }
+            })
+            .OnUnmount(el =>
+            {
+                if (el is TextBlock tb)
+                {
+                    tb.IsTextTrimmedChanged -= OnTextBlockTrimmedChanged;
+                    ToolTipService.SetToolTip(tb, null);
+                }
+            });
 }

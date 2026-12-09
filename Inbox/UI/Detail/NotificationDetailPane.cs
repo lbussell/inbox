@@ -15,8 +15,7 @@ internal sealed record NotificationDetailPaneProps(
     NotificationSource? InitialSourceFilter,
     bool IsLoading,
     bool IsNarrowLayout,
-    double AvailableWidth,
-    double TextScaleFactor,
+    bool UseSourceDropdown,
     bool HasAnyVisibleThreads,
     ActivitySortOrder SortOrder,
     DateTimeOffset Now,
@@ -93,8 +92,7 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
             totalCount: thread.Activities.Length,
             selectedSource: effectiveSource,
             sortOrder: p.SortOrder,
-            availableWidth: Math.Max(240, p.AvailableWidth - hPad * 2),
-            textScaleFactor: p.TextScaleFactor,
+            useSourceDropdown: p.UseSourceDropdown,
             onSourceChanged: setSelectedSource,
             onSortOrderChanged: p.Actions.SetSortOrder);
 

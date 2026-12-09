@@ -48,12 +48,10 @@ internal sealed class ThreadList : Component<ThreadListProps>
         var listView = ListView(
                 p.Threads,
                 keySelector: t => t.Id,
-                viewBuilder: (thread, idx) =>
+                viewBuilder: (thread, _) =>
                     ThreadRow.Build(thread, p.Now, p.IsCompactDensity, p.IsNarrowLayout, p.TrimmedQuery)
                         .WithContextFlyout(MenuItems(
                             ThreadActions.BuildContextMenu(thread, p.OnToggleMute, p.OnToggleArchive)))
-                        .PositionInSet(idx + 1, p.Threads.Count)
-                        .AutomationId($"ThreadItem_{thread.Id}")
                         .AutomationName(ThreadRow.AccessibleName(thread, p.Now))) with
             {
                 SelectionMode = p.IsNarrowLayout
@@ -101,13 +99,18 @@ internal sealed class ThreadList : Component<ThreadListProps>
                     };
                 }
             })
-            .OnPreviewKeyDown((_, e) =>
+            .OnPreviewKeyDown((sender, e) =>
             {
+                // Resolve the actually focused ListViewItem rather than SelectedIndex so Delete works
+                // accurately in narrow mode (SelectionMode.None) and when Ctrl+Arrow moves focus off selection.
                 if (e.Key == VirtualKey.Delete &&
-                    selectedIdx >= 0 && selectedIdx < p.Threads.Count &&
-                    !p.Threads[selectedIdx].IsArchived)
+                    sender is ListView lv &&
+                    e.OriginalSource is ListViewItem lvi &&
+                    lv.IndexFromContainer(lvi) is var focusedIdx and >= 0 &&
+                    focusedIdx < p.Threads.Count &&
+                    !p.Threads[focusedIdx].IsArchived)
                 {
-                    p.OnToggleArchive(p.Threads[selectedIdx].Id, true);
+                    p.OnToggleArchive(p.Threads[focusedIdx].Id, true);
                     e.Handled = true;
                 }
             })

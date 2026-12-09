@@ -20,8 +20,7 @@ internal static class TimelineFilterBar
         int totalCount,
         NotificationSource? selectedSource,
         ActivitySortOrder sortOrder,
-        double availableWidth,
-        double textScaleFactor,
+        bool useSourceDropdown,
         Action<NotificationSource?> onSourceChanged,
         Action<ActivitySortOrder> onSortOrderChanged)
     {
@@ -48,11 +47,7 @@ internal static class TimelineFilterBar
         Element sourceFilterElement = Empty();
         if (orderedSources.Length > 1)
         {
-            var estimatedTabsWidth = (80 + orderedSources.Length * 116) * textScaleFactor;
-            var estimatedSortWidth = 148 * textScaleFactor;
-            var useDropdown = availableWidth < estimatedTabsWidth + estimatedSortWidth;
-
-            if (useDropdown)
+            if (useSourceDropdown)
             {
                 var menuItems = new List<MenuFlyoutItemBase>
                 {

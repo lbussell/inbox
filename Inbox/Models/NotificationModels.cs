@@ -42,23 +42,22 @@ public sealed record NotificationThread(
     bool IsArchived,
     bool IsMuted)
 {
-    private string? _summaryPreview;
-
-    public string SummaryPreview => _summaryPreview ??= BuildSummaryPreview(Activities);
-
-    private static string BuildSummaryPreview(ActivityEvent[] activities)
+    public string SummaryPreview
     {
-        ActivityEvent? latest = null;
-        foreach (var item in activities)
+        get
         {
-            if (latest is null || item.Timestamp > latest.Timestamp)
+            ActivityEvent? latest = null;
+            foreach (var item in Activities)
             {
-                latest = item;
+                if (latest is null || item.Timestamp > latest.Timestamp)
+                {
+                    latest = item;
+                }
             }
-        }
 
-        if (latest is null) return "";
-        var singleLine = string.Join(" ", latest.Body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return $"{latest.Actor.DisplayName}: {singleLine}";
+            if (latest is null) return "";
+            var singleLine = string.Join(" ", latest.Body.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            return $"{latest.Actor.DisplayName}: {singleLine}";
+        }
     }
 }

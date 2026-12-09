@@ -112,20 +112,21 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
                     .ToolTip($"Clear {InboxTheme.GetDisplayName(filteredSrc)} filter"))
             : sourceFilterBtn;
 
-        Element refreshControl = p.IsReloading
-            ? Border(ProgressRing().Size(16, 16))
-                .Size(40, 32)
-                .Center()
-                .AutomationName("Refreshing notifications")
-            : Button(Icon(FontIcon(Glyphs.Refresh, fontSize: 16)), onClick: null)
-                .Command(p.RefreshCommand)
-                .SubtleButton()
-                .MinWidth(40)
-                .MinHeight(32)
-                .Padding(8, 5)
-                .AutomationId("BtnRefreshList")
-                .AutomationName("Refresh notifications")
-                .ToolTip("Refresh notifications (F5)");
+        // Keep the Button mounted and disabled while reloading so keyboard focus never drops.
+        var refreshControl = Button(
+                p.IsReloading
+                    ? ProgressRing().Size(16, 16)
+                    : Icon(FontIcon(Glyphs.Refresh, fontSize: 16)),
+                onClick: null)
+            .Command(p.RefreshCommand)
+            .IsEnabled(!p.IsReloading)
+            .SubtleButton()
+            .MinWidth(40)
+            .MinHeight(32)
+            .Padding(8, 5)
+            .AutomationId("BtnRefreshList")
+            .AutomationName(p.IsReloading ? "Refreshing notifications" : "Refresh notifications")
+            .ToolTip("Refresh notifications (F5)");
 
         var toolbarRow = Grid(
             columns: [GridSize.Star(1), GridSize.Auto],
