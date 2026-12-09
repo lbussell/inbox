@@ -44,7 +44,8 @@ internal static class RelativeTime
         }
         if (diff.TotalDays < 7)
         {
-            return localTs.ToString("dddd, M", CultureInfo.CurrentCulture);
+            var culture = CultureInfo.CurrentCulture;
+            return $"{localTs.ToString("dddd", culture)}, {localTs.ToString("M", culture)}";
         }
         return localTs.ToString("M", CultureInfo.CurrentCulture);
     }

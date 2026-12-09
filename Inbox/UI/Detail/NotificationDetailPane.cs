@@ -15,6 +15,7 @@ internal sealed record NotificationDetailPaneProps(
     NotificationSource? InitialSourceFilter,
     bool IsLoading,
     bool IsNarrowLayout,
+    double AvailableWidth,
     double TextScaleFactor,
     bool HasAnyVisibleThreads,
     ActivitySortOrder SortOrder,
@@ -33,22 +34,28 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
         var (selectedSource, setSelectedSource) = UseState(p.InitialSourceFilter);
 
         var thread = p.Thread;
-        var orderedSources = thread is not null
-            ? InboxTheme.OrderSources(thread.Sources)
-            : Array.Empty<NotificationSource>();
+        var (orderedSources, sourceCounts) = UseMemo(
+            () =>
+            {
+                if (thread is null)
+                {
+                    return (
+                        Array.Empty<NotificationSource>(),
+                        (IReadOnlyDictionary<NotificationSource, int>)new Dictionary<NotificationSource, int>());
+                }
+
+                var counts = new Dictionary<NotificationSource, int>();
+                foreach (var act in thread.Activities)
+                {
+                    counts[act.Source] = counts.GetValueOrDefault(act.Source) + 1;
+                }
+                return (InboxTheme.OrderSources(thread.Sources), (IReadOnlyDictionary<NotificationSource, int>)counts);
+            },
+            thread);
 
         var effectiveSource = selectedSource is { } chosen && orderedSources.Contains(chosen)
             ? chosen
             : (NotificationSource?)null;
-
-        // In narrow single-pane drill-in, move focus onto the detail command bar cleanly.
-        UseEffect(() =>
-        {
-            if (p.IsNarrowLayout && thread is not null)
-            {
-                p.DetailFocusRef.Current?.Focus(FocusState.Programmatic);
-            }
-        }, p.IsNarrowLayout, thread?.Id ?? "");
 
         if (p.IsLoading)
         {
@@ -62,12 +69,6 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
         if (thread is null)
         {
             return BuildEmptySelection(p.HasAnyVisibleThreads);
-        }
-
-        var sourceCounts = new Dictionary<NotificationSource, int>();
-        foreach (var act in thread.Activities)
-        {
-            sourceCounts[act.Source] = sourceCounts.GetValueOrDefault(act.Source) + 1;
         }
 
         IEnumerable<ActivityEvent> filtered = effectiveSource is { } filterSrc
@@ -86,16 +87,16 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
             p.Actions.ToggleMute,
             p.Actions.ToggleArchive);
 
-        var filterBar = Component<TimelineFilterBar, TimelineFilterBarProps>(
-            new TimelineFilterBarProps(
-                OrderedSources: orderedSources,
-                SourceCounts: sourceCounts,
-                TotalCount: thread.Activities.Length,
-                SelectedSource: effectiveSource,
-                SortOrder: p.SortOrder,
-                TextScaleFactor: p.TextScaleFactor,
-                OnSourceChanged: setSelectedSource,
-                OnSortOrderChanged: p.Actions.SetSortOrder));
+        var filterBar = TimelineFilterBar.Build(
+            orderedSources: orderedSources,
+            sourceCounts: sourceCounts,
+            totalCount: thread.Activities.Length,
+            selectedSource: effectiveSource,
+            sortOrder: p.SortOrder,
+            availableWidth: Math.Max(240, p.AvailableWidth - hPad * 2),
+            textScaleFactor: p.TextScaleFactor,
+            onSourceChanged: setSelectedSource,
+            onSortOrderChanged: p.Actions.SetSortOrder);
 
         var stickyHeader = Border(
             VStack(12, headerRow, filterBar)

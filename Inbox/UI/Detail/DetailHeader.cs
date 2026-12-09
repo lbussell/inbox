@@ -48,7 +48,6 @@ internal static class DetailHeader
             {
                 DefaultLabelPosition = CommandBarDefaultLabelPosition.Right,
             })
-            .Background(Theme.Ref("Transparent"))
             .VAlign(VerticalAlignment.Center)
             .Ref(detailFocusRef)
             .AutomationId("DetailCommandBar")

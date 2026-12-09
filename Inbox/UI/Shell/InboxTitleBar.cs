@@ -36,31 +36,36 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
         void AlignRightInset(Microsoft.UI.Xaml.Controls.TitleBar tb)
         {
             if (VisualTreeHelper.GetChildrenCount(tb) == 0 ||
-                VisualTreeHelper.GetChild(tb, 0) is not Grid layoutRoot ||
-                layoutRoot.ColumnDefinitions.Count < 12)
+                VisualTreeHelper.GetChild(tb, 0) is not Grid layoutRoot)
             {
                 return;
             }
 
-            // Tighten Column 10 (TitleBarMinDragRegionWidth, 48 DIP default) to 8 DIP and scale
-            // Column 11 (RightPaddingColumn) by RasterizationScale so RightHeader stays anchored
-            // next to the system caption buttons at >100% DPI.
-            var minDragCol = layoutRoot.ColumnDefinitions[10];
-            if (!minDragCol.Width.IsAbsolute || Math.Abs(minDragCol.Width.Value - 8.0) > 0.5)
+            // WinUI TitleBar's UpdatePadding writes unscaled physical RightInset into RightPaddingColumn
+            // at >100% DPI (tracked upstream in WinUI TitleBarTests). Look up by template part name and
+            // scale by RasterizationScale, and keep the adjacent min-drag column compact (8 DIP).
+            if (layoutRoot.FindName("RightPaddingColumn") is ColumnDefinition rightPadCol)
             {
-                minDragCol.Width = new GridLength(8.0);
-            }
-
-            var win = currentWindow ?? ReactorApp.PrimaryWindow;
-            var rightInsetPx = win?.AppWindow?.TitleBar?.RightInset ?? 0;
-            var scale = tb.XamlRoot?.RasterizationScale ?? 1.0;
-            if (rightInsetPx > 0 && scale > 0)
-            {
-                var captionDip = rightInsetPx / scale;
-                var rightPadCol = layoutRoot.ColumnDefinitions[11];
-                if (!rightPadCol.Width.IsAbsolute || Math.Abs(rightPadCol.Width.Value - captionDip) > 0.5)
+                var rightPadIdx = layoutRoot.ColumnDefinitions.IndexOf(rightPadCol);
+                if (rightPadIdx > 0)
                 {
-                    rightPadCol.Width = new GridLength(captionDip);
+                    var minDragCol = layoutRoot.ColumnDefinitions[rightPadIdx - 1];
+                    if (!minDragCol.Width.IsAbsolute || Math.Abs(minDragCol.Width.Value - 8.0) > 0.5)
+                    {
+                        minDragCol.Width = new GridLength(8.0);
+                    }
+                }
+
+                var win = currentWindow ?? ReactorApp.PrimaryWindow;
+                var rightInsetPx = win?.AppWindow?.TitleBar?.RightInset ?? 0;
+                var scale = tb.XamlRoot?.RasterizationScale ?? 1.0;
+                if (rightInsetPx > 0 && scale > 0)
+                {
+                    var captionDip = rightInsetPx / scale;
+                    if (!rightPadCol.Width.IsAbsolute || Math.Abs(rightPadCol.Width.Value - captionDip) > 0.5)
+                    {
+                        rightPadCol.Width = new GridLength(captionDip);
+                    }
                 }
             }
         }

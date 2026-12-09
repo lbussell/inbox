@@ -7,41 +7,38 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
 
-internal sealed record TimelineFilterBarProps(
-    NotificationSource[] OrderedSources,
-    IReadOnlyDictionary<NotificationSource, int> SourceCounts,
-    int TotalCount,
-    NotificationSource? SelectedSource,
-    ActivitySortOrder SortOrder,
-    double TextScaleFactor,
-    Action<NotificationSource?> OnSourceChanged,
-    Action<ActivitySortOrder> OnSortOrderChanged);
-
 /// <summary>
 /// Responsive timeline filter (SelectorBar when all source tabs fit comfortably, falling back
 /// to a DropDownButton on narrow widths or large text scales) paired with a sort selector.
+/// Pure function driven by shell-provided available width so switching threads never flickers.
 /// </summary>
-internal sealed class TimelineFilterBar : Component<TimelineFilterBarProps>
+internal static class TimelineFilterBar
 {
-    public override Element Render()
+    public static Element Build(
+        NotificationSource[] orderedSources,
+        IReadOnlyDictionary<NotificationSource, int> sourceCounts,
+        int totalCount,
+        NotificationSource? selectedSource,
+        ActivitySortOrder sortOrder,
+        double availableWidth,
+        double textScaleFactor,
+        Action<NotificationSource?> onSourceChanged,
+        Action<ActivitySortOrder> onSortOrderChanged)
     {
-        var p = Props;
-        var (barWidth, setBarWidth) = UseState(760.0);
-
-        var sortLabel = p.SortOrder == ActivitySortOrder.Chronological ? "Oldest first" : "Newest first";
+        var sortLabel = sortOrder == ActivitySortOrder.Chronological ? "Oldest first" : "Newest first";
         var sortButton = DropDownButton(
                 sortLabel,
                 MenuItems(
                     RadioMenuItem(
                         "Oldest first",
                         "TimelineSortOrder",
-                        p.SortOrder == ActivitySortOrder.Chronological,
-                        () => p.OnSortOrderChanged(ActivitySortOrder.Chronological)),
+                        sortOrder == ActivitySortOrder.Chronological,
+                        () => onSortOrderChanged(ActivitySortOrder.Chronological)),
                     RadioMenuItem(
                         "Newest first",
                         "TimelineSortOrder",
-                        p.SortOrder == ActivitySortOrder.NewestFirst,
-                        () => p.OnSortOrderChanged(ActivitySortOrder.NewestFirst))))
+                        sortOrder == ActivitySortOrder.NewestFirst,
+                        () => onSortOrderChanged(ActivitySortOrder.NewestFirst))))
             .MinHeight(32)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Center)
@@ -49,42 +46,42 @@ internal sealed class TimelineFilterBar : Component<TimelineFilterBarProps>
             .AutomationName($"{sortLabel}, timeline sort order");
 
         Element sourceFilterElement = Empty();
-        if (p.OrderedSources.Length > 1)
+        if (orderedSources.Length > 1)
         {
-            var estimatedTabsWidth = (80 + p.OrderedSources.Length * 116) * p.TextScaleFactor;
-            var estimatedSortWidth = 148 * p.TextScaleFactor;
-            var useDropdown = barWidth < estimatedTabsWidth + estimatedSortWidth;
+            var estimatedTabsWidth = (80 + orderedSources.Length * 116) * textScaleFactor;
+            var estimatedSortWidth = 148 * textScaleFactor;
+            var useDropdown = availableWidth < estimatedTabsWidth + estimatedSortWidth;
 
             if (useDropdown)
             {
                 var menuItems = new List<MenuFlyoutItemBase>
                 {
                     RadioMenuItem(
-                        $"All ({p.TotalCount})",
+                        $"All ({totalCount})",
                         "TimelineSourceFilter",
-                        p.SelectedSource is null,
-                        () => p.OnSourceChanged(null)),
+                        selectedSource is null,
+                        () => onSourceChanged(null)),
                     MenuSeparator(),
                 };
 
-                foreach (var src in p.OrderedSources)
+                foreach (var src in orderedSources)
                 {
                     var captured = src;
-                    var count = p.SourceCounts.GetValueOrDefault(captured);
+                    var count = sourceCounts.GetValueOrDefault(captured);
                     menuItems.Add(
                         RadioMenuItem(
                             $"{InboxTheme.GetDisplayName(captured)} ({count})",
                             "TimelineSourceFilter",
-                            p.SelectedSource == captured,
-                            () => p.OnSourceChanged(captured)) with
+                            selectedSource == captured,
+                            () => onSourceChanged(captured)) with
                         {
                             IconElement = FontIcon(InboxTheme.GetGlyph(captured), fontSize: 16),
                         });
                 }
 
-                var label = p.SelectedSource is { } active
-                    ? $"Show: {InboxTheme.GetDisplayName(active)} ({p.SourceCounts.GetValueOrDefault(active)})"
-                    : $"Show: All ({p.TotalCount})";
+                var label = selectedSource is { } active
+                    ? $"Show: {InboxTheme.GetDisplayName(active)} ({sourceCounts.GetValueOrDefault(active)})"
+                    : $"Show: All ({totalCount})";
 
                 sourceFilterElement = DropDownButton(label, MenuItems(menuItems.ToArray()))
                     .MinHeight(32)
@@ -97,15 +94,15 @@ internal sealed class TimelineFilterBar : Component<TimelineFilterBarProps>
             {
                 var items = new List<SelectorBarItemData>
                 {
-                    SelectorBarItem($"All ({p.TotalCount})"),
+                    SelectorBarItem($"All ({totalCount})"),
                 };
-                foreach (var src in p.OrderedSources)
+                foreach (var src in orderedSources)
                 {
-                    items.Add(SelectorBarItem($"{InboxTheme.GetDisplayName(src)} ({p.SourceCounts.GetValueOrDefault(src)})"));
+                    items.Add(SelectorBarItem($"{InboxTheme.GetDisplayName(src)} ({sourceCounts.GetValueOrDefault(src)})"));
                 }
 
-                var selectedIdx = p.SelectedSource is { } active
-                    ? Array.IndexOf(p.OrderedSources, active) + 1
+                var selectedIdx = selectedSource is { } active
+                    ? Array.IndexOf(orderedSources, active) + 1
                     : 0;
                 if (selectedIdx < 0) selectedIdx = 0;
 
@@ -116,11 +113,11 @@ internal sealed class TimelineFilterBar : Component<TimelineFilterBarProps>
                         {
                             if (idx <= 0)
                             {
-                                p.OnSourceChanged(null);
+                                onSourceChanged(null);
                             }
-                            else if (idx - 1 < p.OrderedSources.Length)
+                            else if (idx - 1 < orderedSources.Length)
                             {
-                                p.OnSourceChanged(p.OrderedSources[idx - 1]);
+                                onSourceChanged(orderedSources[idx - 1]);
                             }
                         })
                     .HAlign(HorizontalAlignment.Left)
@@ -134,14 +131,6 @@ internal sealed class TimelineFilterBar : Component<TimelineFilterBarProps>
             columns: [GridSize.Star(1), GridSize.Auto],
             rows: [GridSize.Auto],
             sourceFilterElement.Grid(0, 0),
-            sortButton.Grid(0, 1))
-            .OnSizeChanged((_, args) =>
-            {
-                var w = Math.Round(args.NewSize.Width);
-                if (w > 0 && Math.Abs(w - barWidth) >= 12)
-                {
-                    setBarWidth(w);
-                }
-            });
+            sortButton.Grid(0, 1));
     }
 }

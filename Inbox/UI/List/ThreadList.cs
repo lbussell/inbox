@@ -83,6 +83,24 @@ internal sealed class ThreadList : Component<ThreadListProps>
         return listView
             .Ref(p.ListRef)
             .Padding(4, 4, 4, 8)
+            .OnMount(el =>
+            {
+                // Keyboard ContextRequested (Shift+F10 / Menu key) originates on the focused ListViewItem
+                // and bubbles upward, skipping the inner row Border's ContextFlyout. Forward it cleanly.
+                if (el is ListView lv)
+                {
+                    lv.ContextRequested += (_, args) =>
+                    {
+                        if (!args.Handled &&
+                            args.OriginalSource is ListViewItem { ContentTemplateRoot: ContentControl { Content: FrameworkElement row } } &&
+                            row.ContextFlyout is { } flyout)
+                        {
+                            flyout.ShowAt(row);
+                            args.Handled = true;
+                        }
+                    };
+                }
+            })
             .OnPreviewKeyDown((_, e) =>
             {
                 if (e.Key == VirtualKey.Delete &&
