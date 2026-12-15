@@ -16,7 +16,6 @@ internal static class Glyphs
     public const string Mute = "\uE7ED";        // RingerSilent
     public const string Unmute = "\uEA8F";      // Ringer
     public const string Refresh = "\uE72C";
-    public const string Settings = "\uE713";
     public const string Copy = "\uE8C8";
     public const string Dismiss = "\uE711";     // ChromeClose
     public const string Inbox = "\uE715";

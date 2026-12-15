@@ -21,8 +21,6 @@ internal sealed record InboxTitleBarProps(
     Action OnToggleNarrowSearch,
     bool ShowBackButton,
     Action OnBackRequested,
-    bool IsCompactDensity,
-    Action<bool> OnCompactDensityChanged,
     WindowTitleBarTheme PreferredTheme,
     ElementRef<AutoSuggestBox> SearchBoxRef);
 
@@ -72,23 +70,6 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
 
         var searchBox = BuildSearchBox(p);
 
-        var settingsMenu = MenuItems(
-            ToggleMenuItem("Compact list density", p.IsCompactDensity, p.OnCompactDensityChanged));
-
-        var settingsButton = Button(
-                Icon(FontIcon(Glyphs.Settings, fontSize: 16)),
-                onClick: null)
-            .SubtleButton()
-            .MinWidth(40)
-            .MinHeight(32)
-            .Padding(8, 5)
-            .AccessKey("S")
-            .WithFlyout(settingsMenu)
-            .WithKey("hdr-settings")
-            .AutomationId("BtnSettings")
-            .AutomationName("Settings")
-            .ToolTip("Settings");
-
         var narrowSearchButton = Button(
                 Icon(FontIcon(Glyphs.Search, fontSize: 16)),
                 p.OnToggleNarrowSearch)
@@ -113,8 +94,7 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
             IsBackButtonEnabled = p.ShowBackButton,
             OnBackRequested = p.OnBackRequested,
             Content = titleBarSearchContent,
-            RightHeader = HStack(4, narrowSearchButton, settingsButton)
-                .VAlign(VerticalAlignment.Center),
+            RightHeader = narrowSearchButton.VAlign(VerticalAlignment.Center),
         })
             .Tall()
             .PreferredTheme(p.PreferredTheme)

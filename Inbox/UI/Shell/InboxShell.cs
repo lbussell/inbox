@@ -18,7 +18,6 @@ namespace Inbox.UI.Shell;
 
 internal sealed partial class InboxShell : InboxComponent
 {
-    private const string SettingCompact = "InboxCompactDensity";
     private const string SettingSortOrder = "InboxSortOrder";
 
     public override Element Render()
@@ -37,7 +36,6 @@ internal sealed partial class InboxShell : InboxComponent
 
         var now = UseMinuteClock();
         var textScaleFactor = UseTextScaleFactor();
-        var (isCompactDensity, setIsCompactDensity) = UseSetting(settingsStore, SettingCompact, false);
         var (sortOrder, setSortOrder) = UseSetting(settingsStore, SettingSortOrder, ActivitySortOrder.Chronological);
         var (uiState, dispatch) = UseReducer<InboxUiState, InboxAction>(InboxReducer.Reduce, InboxUiState.Initial);
 
@@ -239,8 +237,6 @@ internal sealed partial class InboxShell : InboxComponent
                 OnToggleNarrowSearch: toggleNarrowSearch,
                 ShowBackButton: canNarrowBack,
                 OnBackRequested: navigateBack,
-                IsCompactDensity: isCompactDensity,
-                OnCompactDensityChanged: setIsCompactDensity,
                 PreferredTheme: titleBarTheme,
                 SearchBoxRef: searchBoxRef));
 
@@ -258,7 +254,6 @@ internal sealed partial class InboxShell : InboxComponent
                 OnDismissMutationError: data.DismissMutationError,
                 IsNarrowLayout: !isWideLayout,
                 IsNarrowSearchOpen: uiState.NarrowSearchOpen,
-                IsCompactDensity: isCompactDensity,
                 Now: now,
                 ListRef: listViewRef,
                 RefreshCommand: refreshCommand,

@@ -14,7 +14,6 @@ internal sealed record ThreadListProps(
     IReadOnlyList<NotificationThread> Threads,
     string? SelectedThreadId,
     bool IsNarrowLayout,
-    bool IsCompactDensity,
     string TrimmedQuery,
     DateTimeOffset Now,
     ElementRef<ListView> ListRef,
@@ -49,7 +48,7 @@ internal sealed class ThreadList : Component<ThreadListProps>
                 p.Threads,
                 keySelector: t => t.Id,
                 viewBuilder: (thread, _) =>
-                    ThreadRow.Build(thread, p.Now, p.IsCompactDensity, p.IsNarrowLayout, p.TrimmedQuery)
+                    ThreadRow.Build(thread, p.Now, p.IsNarrowLayout, p.TrimmedQuery)
                         .WithContextFlyout(MenuItems(
                             ThreadActions.BuildContextMenu(thread, p.OnToggleMute, p.OnToggleArchive)))
                         .AutomationName(ThreadRow.AccessibleName(thread, p.Now))) with

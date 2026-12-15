@@ -15,7 +15,6 @@ internal static class ThreadRow
     public static Element Build(
         NotificationThread thread,
         DateTimeOffset now,
-        bool isCompact,
         bool isNarrow,
         string trimmedQuery)
     {
@@ -51,13 +50,12 @@ internal static class ThreadRow
             .TextTrimming(TextTrimming.CharacterEllipsis)
             .MaxLines(1);
 
-        var vPad = isCompact ? 6.0 : 10.0;
         // 8 DIP extra left inset inside ListViewItem's default 12 DIP padding gives a 20 DIP total
         // inset (~13 DIP clear gap beside the blue selection indicator bar).
         var leftPad = isNarrow ? 4.0 : 8.0;
 
-        return Border(VStack(isCompact ? 2 : 3, topLine, previewText))
-            .Padding(leftPad, vPad, 4, vPad)
+        return Border(VStack(3, topLine, previewText))
+            .Padding(leftPad, 10, 4, 10)
             .HAlign(HorizontalAlignment.Stretch);
     }
 
