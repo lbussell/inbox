@@ -1,7 +1,6 @@
 using Inbox.Models;
 using Microsoft.UI.Reactor.Core;
 using Windows.ApplicationModel.DataTransfer;
-using Windows.System;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Shared;
@@ -41,27 +40,24 @@ internal static class ThreadActions
             () => onToggleArchive(thread.Id, !thread.IsArchived)) with
         {
             IconElement = FontIcon(thread.IsArchived ? Glyphs.Restore : Glyphs.Archive, fontSize: 16),
-            KeyboardAccelerators = thread.IsArchived
-                ? null
-                : [Accelerator(VirtualKey.Delete, VirtualKeyModifiers.None)],
         };
 
         return [muteItem, copyItem, MenuSeparator(), archiveItem];
     }
 
-    public static AppBarItemBase[] BuildSecondaryCommands(
+    public static MenuFlyoutItemBase[] BuildOverflowMenu(
         NotificationThread thread,
         Action<string, bool> onToggleMute)
     {
         return
         [
-            AppBarButton(
+            MenuItem(
                 thread.IsMuted ? "Unmute notifications" : "Mute notifications",
                 () => onToggleMute(thread.Id, !thread.IsMuted)) with
             {
                 IconElement = FontIcon(thread.IsMuted ? Glyphs.Unmute : Glyphs.Mute, fontSize: 16),
             },
-            AppBarButton("Copy title", () => CopyText(thread.Title)) with
+            MenuItem("Copy title", () => CopyText(thread.Title)) with
             {
                 IconElement = FontIcon(Glyphs.Copy, fontSize: 16),
             },

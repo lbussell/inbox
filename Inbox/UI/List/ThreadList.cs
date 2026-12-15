@@ -5,7 +5,6 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Windows.System;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.List;
@@ -96,21 +95,6 @@ internal sealed class ThreadList : Component<ThreadListProps>
                             args.Handled = true;
                         }
                     };
-                }
-            })
-            .OnPreviewKeyDown((sender, e) =>
-            {
-                // Resolve the actually focused ListViewItem rather than SelectedIndex so Delete works
-                // accurately in narrow mode (SelectionMode.None) and when Ctrl+Arrow moves focus off selection.
-                if (e.Key == VirtualKey.Delete &&
-                    sender is ListView lv &&
-                    e.OriginalSource is ListViewItem lvi &&
-                    lv.IndexFromContainer(lvi) is var focusedIdx and >= 0 &&
-                    focusedIdx < p.Threads.Count &&
-                    !p.Threads[focusedIdx].IsArchived)
-                {
-                    p.OnToggleArchive(p.Threads[focusedIdx].Id, true);
-                    e.Handled = true;
                 }
             })
             .AutomationId("NotificationListView")
