@@ -58,10 +58,9 @@ internal sealed partial class InboxShell : InboxComponent
             });
 
         var visibleThreads = UseMemo(
-            () => ThreadSearch.Filter(data.Threads, uiState.ActiveFilter, uiState.ActiveSourceFilter, uiState.SearchQuery),
+            () => ThreadSearch.Filter(data.Threads, uiState.ActiveFilter, uiState.SearchQuery),
             data.Threads,
             uiState.ActiveFilter,
-            uiState.ActiveSourceFilter?.ToString() ?? "",
             uiState.SearchQuery);
 
         var effectiveSelectedId = InboxSelectors.ResolveSelectedId(visibleThreads, uiState.SelectedThreadId);
@@ -157,7 +156,6 @@ internal sealed partial class InboxShell : InboxComponent
         var actions = UseMemo(() => new InboxActions(
             SelectThread: selectThread,
             SetFilter: f => dispatch(new InboxAction.SetFilter(f)),
-            SetSourceFilter: s => dispatch(new InboxAction.SetSourceFilter(s)),
             ClearFilters: () => dispatch(new InboxAction.ClearFilters()),
             ToggleMute: toggleMute,
             ToggleArchive: toggleArchive,
@@ -245,7 +243,6 @@ internal sealed partial class InboxShell : InboxComponent
                 VisibleThreads: visibleThreads,
                 SelectedThreadId: effectiveSelectedId,
                 ActiveFilter: uiState.ActiveFilter,
-                ActiveSourceFilter: uiState.ActiveSourceFilter,
                 SearchQuery: uiState.SearchQuery,
                 IsLoading: data.IsLoading,
                 IsReloading: data.IsReloading,
@@ -259,11 +256,10 @@ internal sealed partial class InboxShell : InboxComponent
                 RefreshCommand: refreshCommand,
                 Actions: actions));
 
-        var detailKey = $"{selectedThread?.Id ?? (data.IsLoading ? "loading" : "empty")}:{uiState.ActiveSourceFilter?.ToString() ?? "all"}";
+        var detailKey = selectedThread?.Id ?? (data.IsLoading ? "loading" : "empty");
         var detailPane = Component<NotificationDetailPane, NotificationDetailPaneProps>(
             new NotificationDetailPaneProps(
                 Thread: selectedThread,
-                InitialSourceFilter: uiState.ActiveSourceFilter,
                 IsLoading: data.IsLoading,
                 IsNarrowLayout: !isWideLayout,
                 UseSourceDropdown: useSourceDropdown,

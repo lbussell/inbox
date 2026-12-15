@@ -12,7 +12,6 @@ namespace Inbox.UI.Detail;
 
 internal sealed record NotificationDetailPaneProps(
     NotificationThread? Thread,
-    NotificationSource? InitialSourceFilter,
     bool IsLoading,
     bool IsNarrowLayout,
     bool UseSourceDropdown,
@@ -28,9 +27,8 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
     {
         var p = Props;
 
-        // Keyed by (threadId, initialSourceFilter) in App.cs so initial source filter naturally
-        // initializes without a UseEffect mirroring props into state.
-        var (selectedSource, setSelectedSource) = UseState(p.InitialSourceFilter);
+        // Keyed by threadId in InboxShell so switching threads starts with "All" selected.
+        var (selectedSource, setSelectedSource) = UseState<NotificationSource?>(null);
 
         var thread = p.Thread;
         var (orderedSources, sourceCounts) = UseMemo(

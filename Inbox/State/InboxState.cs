@@ -8,7 +8,6 @@ namespace Inbox.State;
 
 internal sealed record InboxUiState(
     InboxFilter ActiveFilter,
-    NotificationSource? ActiveSourceFilter,
     string SearchQuery,
     string? SelectedThreadId,
     bool NarrowShowDetail,
@@ -17,7 +16,6 @@ internal sealed record InboxUiState(
 {
     public static readonly InboxUiState Initial = new(
         ActiveFilter: InboxFilter.All,
-        ActiveSourceFilter: null,
         SearchQuery: "",
         SelectedThreadId: null,
         NarrowShowDetail: false,
@@ -30,7 +28,6 @@ internal abstract record InboxAction
     public sealed record SelectThread(string ThreadId, bool OpenDetailInNarrow) : InboxAction;
     public sealed record SetSelectedId(string? ThreadId) : InboxAction;
     public sealed record SetFilter(InboxFilter Filter) : InboxAction;
-    public sealed record SetSourceFilter(NotificationSource? Source) : InboxAction;
     public sealed record SetSearchQuery(string Query) : InboxAction;
     public sealed record SetNarrowSearchOpen(bool Open) : InboxAction;
     public sealed record CloseNarrowDetail() : InboxAction;
@@ -54,7 +51,6 @@ internal static class InboxReducer
         },
         InboxAction.SetSelectedId a => state with { SelectedThreadId = a.ThreadId },
         InboxAction.SetFilter a => state with { ActiveFilter = a.Filter },
-        InboxAction.SetSourceFilter a => state with { ActiveSourceFilter = a.Source },
         InboxAction.SetSearchQuery a => state with { SearchQuery = a.Query },
         InboxAction.SetNarrowSearchOpen a => state with { NarrowSearchOpen = a.Open },
         InboxAction.CloseNarrowDetail => state with { NarrowShowDetail = false },
@@ -72,7 +68,6 @@ internal static class InboxReducer
         InboxAction.ClearFilters => state with
         {
             ActiveFilter = InboxFilter.All,
-            ActiveSourceFilter = null,
             SearchQuery = "",
         },
         _ => state,
@@ -97,7 +92,6 @@ internal sealed record InboxData(
 internal sealed record InboxActions(
     Action<string> SelectThread,
     Action<InboxFilter> SetFilter,
-    Action<NotificationSource?> SetSourceFilter,
     Action ClearFilters,
     Action<string, bool> ToggleMute,
     Action<string, bool> ToggleArchive,

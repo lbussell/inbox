@@ -14,7 +14,6 @@ internal sealed record NotificationListPaneProps(
     IReadOnlyList<NotificationThread> VisibleThreads,
     string? SelectedThreadId,
     InboxFilter ActiveFilter,
-    NotificationSource? ActiveSourceFilter,
     string SearchQuery,
     bool IsLoading,
     bool IsReloading,
@@ -30,15 +29,6 @@ internal sealed record NotificationListPaneProps(
 
 internal sealed class NotificationListPane : Component<NotificationListPaneProps>
 {
-    private static readonly NotificationSource[] s_allSources =
-    [
-        NotificationSource.GitHub,
-        NotificationSource.Teams,
-        NotificationSource.Email,
-        NotificationSource.Calendar,
-        NotificationSource.SharePoint,
-    ];
-
     public override Element Render()
     {
         var p = Props;
@@ -63,78 +53,28 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             .AutomationId("InboxFilterSelectorBar")
             .AutomationName("Mailbox views");
 
-        var sourceMenuItems = new List<Microsoft.UI.Reactor.Core.MenuFlyoutItemBase>
-        {
-            RadioMenuItem(
-                "All sources",
-                "ListSourceFilter",
-                p.ActiveSourceFilter is null,
-                () => p.Actions.SetSourceFilter(null)),
-            MenuSeparator(),
-        };
-
-        foreach (var src in s_allSources)
-        {
-            var captured = src;
-            sourceMenuItems.Add(
-                RadioMenuItem(
-                    InboxTheme.GetDisplayName(captured),
-                    "ListSourceFilter",
-                    p.ActiveSourceFilter == captured,
-                    () => p.Actions.SetSourceFilter(captured)) with
-                {
-                    IconElement = FontIcon(InboxTheme.GetGlyph(captured), fontSize: 16),
-                });
-        }
-
-        var sourceLabel = p.ActiveSourceFilter is { } activeSrc
-            ? InboxTheme.GetDisplayName(activeSrc)
-            : "All sources";
-
-        var sourceFilterBtn = DropDownButton(sourceLabel, MenuItems(sourceMenuItems.ToArray()))
-            .MinHeight(32)
-            .AutomationId("BtnSourceFilter")
-            .AutomationName($"{sourceLabel}, filter notifications by source");
-
-        Element sourceFilterCluster = p.ActiveSourceFilter is { } filteredSrc
-            ? HStack(4,
-                sourceFilterBtn,
-                Button(
-                        Icon(FontIcon(Glyphs.Dismiss, fontSize: 12)),
-                        () => p.Actions.SetSourceFilter(null))
-                    .SubtleButton()
-                    .MinWidth(32)
-                    .MinHeight(32)
-                    .Padding(6, 4)
-                    .AutomationId("BtnClearSourceFilter")
-                    .AutomationName($"Clear {InboxTheme.GetDisplayName(filteredSrc)} filter")
-                    .ToolTip($"Clear {InboxTheme.GetDisplayName(filteredSrc)} filter"))
-            : sourceFilterBtn;
-
         // Keep the Button mounted and disabled while reloading so keyboard focus never drops.
         var refreshControl = Button(
                 p.IsReloading
-                    ? ProgressRing().Size(16, 16)
-                    : Icon(FontIcon(Glyphs.Refresh, fontSize: 16)),
+                    ? ProgressRing().Size(14, 14)
+                    : Icon(FontIcon(Glyphs.Refresh, fontSize: 13)),
                 onClick: null)
             .Command(p.RefreshCommand)
             .IsEnabled(!p.IsReloading)
             .SubtleButton()
-            .MinWidth(40)
+            .MinWidth(32)
             .MinHeight(32)
-            .Padding(8, 5)
+            .Padding(6)
             .AutomationId("BtnRefreshList")
             .AutomationName(p.IsReloading ? "Refreshing notifications" : "Refresh notifications")
             .ToolTip("Refresh notifications (F5)");
 
-        var toolbarRow = Grid(
+        var header = Grid(
             columns: [GridSize.Star(1), GridSize.Auto],
             rows: [GridSize.Auto],
-            sourceFilterCluster.HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center).Grid(0, 0),
-            refreshControl.VAlign(VerticalAlignment.Center).Grid(0, 1));
-
-        var header = VStack(6, filterBar, toolbarRow)
-            .Padding(12, p.IsNarrowLayout && p.IsNarrowSearchOpen ? 4 : 8, 12, 8);
+            filterBar.VAlign(VerticalAlignment.Center).Grid(0, 0),
+            refreshControl.VAlign(VerticalAlignment.Center).Grid(0, 1))
+            .Padding(12, p.IsNarrowLayout && p.IsNarrowSearchOpen ? 4 : 8, 12, 6);
 
         Element mutationBanner = p.MutationError is not null
             ? Border(
@@ -211,27 +151,21 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
     private static Element BuildEmptyState(NotificationListPaneProps p, string trimmedQuery)
     {
         var hasSearch = !string.IsNullOrEmpty(trimmedQuery);
-        var hasSourceFilter = p.ActiveSourceFilter is not null;
-        var hasActiveFilters = hasSearch || hasSourceFilter;
 
-        var emptyTitle = hasActiveFilters
+        var emptyTitle = hasSearch
             ? "No matching notifications"
             : p.ActiveFilter == InboxFilter.Archived
                 ? "No archived notifications"
                 : "You're all caught up";
 
-        var emptyMessage = hasSearch && hasSourceFilter
-            ? $"No {InboxTheme.GetDisplayName(p.ActiveSourceFilter!.Value)} notifications matched \"{trimmedQuery}\"."
-            : hasSearch
-                ? $"No notifications matched \"{trimmedQuery}\"."
-                : hasSourceFilter
-                    ? $"No {InboxTheme.GetDisplayName(p.ActiveSourceFilter!.Value)} notifications in {(p.ActiveFilter == InboxFilter.Archived ? "Archived" : "Inbox")}."
-                    : p.ActiveFilter == InboxFilter.Archived
-                        ? "Archived notifications will appear here."
-                        : "New activity across GitHub, Teams, Email, and Calendar will appear here.";
+        var emptyMessage = hasSearch
+            ? $"No notifications matched \"{trimmedQuery}\"."
+            : p.ActiveFilter == InboxFilter.Archived
+                ? "Archived notifications will appear here."
+                : "New activity across GitHub, Teams, Email, and Calendar will appear here.";
 
-        Element emptyAction = hasActiveFilters
-            ? Button("Clear filters", p.Actions.ClearFilters)
+        Element emptyAction = hasSearch
+            ? Button("Clear search", p.Actions.ClearFilters)
                 .HAlign(HorizontalAlignment.Center)
                 .Margin(0, 4, 0, 0)
                 .AutomationId("BtnClearEmptyFilters")
@@ -239,7 +173,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
 
         return Border(
             VStack(8,
-                InboxTheme.Glyph(hasActiveFilters ? Glyphs.Search : Glyphs.Inbox, 28, Theme.SecondaryText)
+                InboxTheme.Glyph(hasSearch ? Glyphs.Search : Glyphs.Inbox, 28, Theme.SecondaryText)
                     .HAlign(HorizontalAlignment.Center),
                 TextBlock(emptyTitle)
                     .SemiBold()

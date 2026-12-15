@@ -8,7 +8,6 @@ public static class ThreadSearch
     public static IReadOnlyList<NotificationThread> Filter(
         IReadOnlyList<NotificationThread> threads,
         InboxFilter filter,
-        NotificationSource? sourceFilter,
         string searchQuery)
     {
         IEnumerable<NotificationThread> query = filter switch
@@ -16,11 +15,6 @@ public static class ThreadSearch
             InboxFilter.Archived => threads.Where(t => t.IsArchived),
             _ => threads.Where(t => !t.IsArchived),
         };
-
-        if (sourceFilter is { } src)
-        {
-            query = query.Where(t => t.Sources.Contains(src));
-        }
 
         var trimmed = searchQuery.Trim();
         if (!string.IsNullOrEmpty(trimmed))
