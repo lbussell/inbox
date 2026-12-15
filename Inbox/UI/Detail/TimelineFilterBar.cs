@@ -24,20 +24,21 @@ internal static class TimelineFilterBar
         Action<NotificationSource?> onSourceChanged,
         Action<ActivitySortOrder> onSortOrderChanged)
     {
-        var sortLabel = sortOrder == ActivitySortOrder.Chronological ? "Oldest first" : "Newest first";
+        var sortValue = sortOrder == ActivitySortOrder.NewestFirst ? "Newest first" : "Oldest first";
+        var sortLabel = $"Sort by: {sortValue}";
         var sortButton = DropDownButton(
                 sortLabel,
                 MenuItems(
                     RadioMenuItem(
-                        "Oldest first",
-                        "TimelineSortOrder",
-                        sortOrder == ActivitySortOrder.Chronological,
-                        () => onSortOrderChanged(ActivitySortOrder.Chronological)),
-                    RadioMenuItem(
                         "Newest first",
                         "TimelineSortOrder",
                         sortOrder == ActivitySortOrder.NewestFirst,
-                        () => onSortOrderChanged(ActivitySortOrder.NewestFirst))))
+                        () => onSortOrderChanged(ActivitySortOrder.NewestFirst)),
+                    RadioMenuItem(
+                        "Oldest first",
+                        "TimelineSortOrder",
+                        sortOrder == ActivitySortOrder.Chronological,
+                        () => onSortOrderChanged(ActivitySortOrder.Chronological))))
             .MinHeight(32)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Center)

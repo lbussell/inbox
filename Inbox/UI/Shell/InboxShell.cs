@@ -36,7 +36,7 @@ internal sealed partial class InboxShell : InboxComponent
 
         var now = UseMinuteClock();
         var textScaleFactor = UseTextScaleFactor();
-        var (sortOrder, setSortOrder) = UseSetting(settingsStore, SettingSortOrder, ActivitySortOrder.Chronological);
+        var (sortOrder, setSortOrder) = UseSetting(settingsStore, SettingSortOrder, ActivitySortOrder.NewestFirst);
         var (uiState, dispatch) = UseReducer<InboxUiState, InboxAction>(InboxReducer.Reduce, InboxUiState.Initial);
 
         var searchBoxRef = this.UseElementRef<AutoSuggestBox>();

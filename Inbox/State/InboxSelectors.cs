@@ -67,7 +67,7 @@ internal static class InboxSelectors
         var hPad = isNarrowLayout ? 16.0 : 24.0;
         var barWidth = Math.Max(240.0, detailAvailableWidth - hPad * 2);
         var estimatedTabsWidth = (80 + selectedThread.Sources.Length * 116) * textScaleFactor;
-        var estimatedSortWidth = 148 * textScaleFactor;
+        var estimatedSortWidth = 196 * textScaleFactor;
         return barWidth < estimatedTabsWidth + estimatedSortWidth;
     }
 }
