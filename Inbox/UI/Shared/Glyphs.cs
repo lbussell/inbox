@@ -8,8 +8,6 @@ internal static class Glyphs
     public const string Email = "\uE715";       // Mail
     public const string GitHub = "\uE943";      // Code
     public const string Teams = "\uE8BD";       // Message
-    public const string Calendar = "\uE787";    // Calendar
-    public const string SharePoint = "\uE8A5";  // Document
 
     public const string Archive = "\uE7B8";     // Package / Archive
     public const string Restore = "\uE7A7";     // Undo / Restore to Inbox

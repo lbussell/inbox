@@ -4,7 +4,7 @@ namespace Inbox.Services;
 
 /// <summary>
 /// In-memory mock implementation of <see cref="INotificationService"/> demonstrating
-/// cross-source aggregation and deduplication across Email, GitHub, Teams, Calendar, and SharePoint.
+/// cross-source aggregation and deduplication across Email, GitHub, and Teams.
 /// </summary>
 public sealed class MockNotificationService : INotificationService
 {
@@ -168,7 +168,7 @@ public sealed class MockNotificationService : INotificationService
             new(
                 Id: "thread-q3-design",
                 Title: "Q3 Unified Inbox Design Sign-off",
-                Sources: [NotificationSource.Email, NotificationSource.Calendar, NotificationSource.SharePoint, NotificationSource.Teams],
+                Sources: [NotificationSource.Email, NotificationSource.Teams],
                 Activities:
                 [
                     new ActivityEvent(
@@ -178,20 +178,6 @@ public sealed class MockNotificationService : INotificationService
                         Timestamp: now.AddDays(-1).AddHours(-3),
                         Headline: "sent Unified Inbox detail pane exploration",
                         Body: "Sharing the updated master-detail proportions (380px list rail + elevated LayerFill timeline canvas) along with Light, Dark, and High Contrast token mappings for review before Thursday."),
-                    new ActivityEvent(
-                        Id: "e-des-2",
-                        Source: NotificationSource.SharePoint,
-                        Actor: maya,
-                        Timestamp: now.AddHours(-3).AddMinutes(-15),
-                        Headline: "edited Unified-Inbox-Fluent2-Spec.docx",
-                        Body: "Added section 4.2 covering chronological activity grouping, cross-source deduplication, and responsive <860px single-pane navigation."),
-                    new ActivityEvent(
-                        Id: "e-des-3",
-                        Source: NotificationSource.Calendar,
-                        Actor: priya,
-                        Timestamp: now.AddHours(-1).AddMinutes(-50),
-                        Headline: "rescheduled Q3 Unified Inbox Design Sign-off",
-                        Body: "Moved from 1:00 PM to 2:30 PM – 3:15 PM PT today so Sam can join after the WinUI platform sync. Conference Room: Studio B / Teams link attached."),
                     new ActivityEvent(
                         Id: "e-des-4",
                         Source: NotificationSource.Teams,
@@ -258,31 +244,6 @@ public sealed class MockNotificationService : INotificationService
                         Body: "Completed threat-model delta review for local notification cache encryption. Security sign-off is green for v0.9.0-preview."),
                 ],
                 LastActivityAt: now.AddHours(-6),
-                IsArchived: false,
-                IsMuted: false),
-
-            new(
-                Id: "thread-weekly-sync",
-                Title: "Weekly WinUI Platform Sync — Notes & Action Items",
-                Sources: [NotificationSource.Calendar, NotificationSource.SharePoint, NotificationSource.Email],
-                Activities:
-                [
-                    new ActivityEvent(
-                        Id: "e-sync-1",
-                        Source: NotificationSource.Calendar,
-                        Actor: priya,
-                        Timestamp: now.AddDays(-1).AddHours(-2),
-                        Headline: "shared recap for Weekly WinUI Platform Sync",
-                        Body: "45 min meeting · 4 attendees. Key decision: standardize all preview builds on Windows App SDK 2.2.1 and keep pure-C# Reactor components aligned with Fluent 2 theme tokens."),
-                    new ActivityEvent(
-                        Id: "e-sync-2",
-                        Source: NotificationSource.SharePoint,
-                        Actor: priya,
-                        Timestamp: now.AddDays(-1).AddHours(-1).AddMinutes(-40),
-                        Headline: "assigned 2 tasks to you in Sync-Notes-W49.md",
-                        Body: "1. Prototype unified inbox DI service layer with mock chronological data.\n2. Run accessibility & High Contrast verification across Light/Dark themes."),
-                ],
-                LastActivityAt: now.AddDays(-1).AddHours(-1).AddMinutes(-40),
                 IsArchived: false,
                 IsMuted: false),
 

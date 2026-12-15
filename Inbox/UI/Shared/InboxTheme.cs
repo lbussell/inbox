@@ -43,8 +43,6 @@ internal static class InboxTheme
         NotificationSource.GitHub,
         NotificationSource.Teams,
         NotificationSource.Email,
-        NotificationSource.Calendar,
-        NotificationSource.SharePoint,
     ];
 
     private static readonly (string Key, string Light, string Dark, string HighContrast)[] s_palette =
@@ -55,10 +53,6 @@ internal static class InboxTheme
         ("InboxEmailSourceBackgroundBrush", "#E3F0FC", "#1D3247", "SystemColorWindowColor"),
         ("InboxGitHubSourceForegroundBrush", "#24292F", "#E6EDF3", "SystemColorWindowTextColor"),
         ("InboxGitHubSourceBackgroundBrush", "#EAECEF", "#33383F", "SystemColorWindowColor"),
-        ("InboxCalendarSourceForegroundBrush", "#B34700", "#FFA673", "SystemColorWindowTextColor"),
-        ("InboxCalendarSourceBackgroundBrush", "#FCECE2", "#3F291D", "SystemColorWindowColor"),
-        ("InboxSharePointSourceForegroundBrush", "#036D70", "#56D4D8", "SystemColorWindowTextColor"),
-        ("InboxSharePointSourceBackgroundBrush", "#E0F3F3", "#1B393B", "SystemColorWindowColor"),
         ("InboxChipBorderBrush", "Transparent", "Transparent", "SystemColorWindowTextColor"),
     ];
 
@@ -161,8 +155,6 @@ internal static class InboxTheme
         NotificationSource.Email => "Email",
         NotificationSource.GitHub => "GitHub",
         NotificationSource.Teams => "Teams",
-        NotificationSource.Calendar => "Calendar",
-        NotificationSource.SharePoint => "SharePoint",
         _ => source.ToString(),
     };
 
@@ -171,8 +163,6 @@ internal static class InboxTheme
         NotificationSource.Email => Glyphs.Email,
         NotificationSource.GitHub => Glyphs.GitHub,
         NotificationSource.Teams => Glyphs.Teams,
-        NotificationSource.Calendar => Glyphs.Calendar,
-        NotificationSource.SharePoint => Glyphs.SharePoint,
         _ => Glyphs.Inbox,
     };
 
@@ -181,8 +171,6 @@ internal static class InboxTheme
         NotificationSource.Teams => Theme.Ref("InboxTeamsSourceForegroundBrush"),
         NotificationSource.Email => Theme.Ref("InboxEmailSourceForegroundBrush"),
         NotificationSource.GitHub => Theme.Ref("InboxGitHubSourceForegroundBrush"),
-        NotificationSource.Calendar => Theme.Ref("InboxCalendarSourceForegroundBrush"),
-        NotificationSource.SharePoint => Theme.Ref("InboxSharePointSourceForegroundBrush"),
         _ => Theme.PrimaryText,
     };
 
@@ -191,8 +179,6 @@ internal static class InboxTheme
         NotificationSource.Teams => Theme.Ref("InboxTeamsSourceBackgroundBrush"),
         NotificationSource.Email => Theme.Ref("InboxEmailSourceBackgroundBrush"),
         NotificationSource.GitHub => Theme.Ref("InboxGitHubSourceBackgroundBrush"),
-        NotificationSource.Calendar => Theme.Ref("InboxCalendarSourceBackgroundBrush"),
-        NotificationSource.SharePoint => Theme.Ref("InboxSharePointSourceBackgroundBrush"),
         _ => Theme.SubtleFill,
     };
 

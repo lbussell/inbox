@@ -5,8 +5,6 @@ public enum NotificationSource
     Email,
     GitHub,
     Teams,
-    Calendar,
-    SharePoint,
 }
 
 public enum InboxFilter

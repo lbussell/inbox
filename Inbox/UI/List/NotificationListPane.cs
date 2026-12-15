@@ -162,7 +162,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             ? $"No notifications matched \"{trimmedQuery}\"."
             : p.ActiveFilter == InboxFilter.Archived
                 ? "Archived notifications will appear here."
-                : "New activity across GitHub, Teams, Email, and Calendar will appear here.";
+                : "New activity across GitHub, Teams, and Email will appear here.";
 
         Element emptyAction = hasSearch
             ? Button("Clear search", p.Actions.ClearFilters)
