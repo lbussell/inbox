@@ -6,8 +6,9 @@ namespace Inbox.Services;
 internal sealed partial class GitHubApi
 {
     private const string ReviewComments = """
+        totalCount
         pageInfo { hasPreviousPage startCursor }
-        nodes { id url author { login url } createdAt body path }
+        nodes { id url author { login url avatarUrl(size: 80) } createdAt body path }
         """;
 
     private static string TimelineTypes(bool isPr) => "ISSUE_COMMENT CLOSED_EVENT REOPENED_EVENT" + (isPr
@@ -25,7 +26,7 @@ internal sealed partial class GitHubApi
             ... on ReadyForReviewEvent { id url createdAt actor { login url } }
             ... on PullRequestCommit { id commit { url abbreviatedOid messageHeadline committedDate author { name user { login url } } } }
             ... on PullRequestReview {
-              id url author { login url } submittedAt state body
+              id url author { login url avatarUrl(size: 80) } submittedAt state body
               comments(last: 50) { {{ReviewComments}} }
             }
             """ : "";
@@ -40,7 +41,7 @@ internal sealed partial class GitHubApi
                     pageInfo { hasPreviousPage startCursor }
                     nodes {
                       __typename
-                      ... on IssueComment { id url author { login url } createdAt body }
+                      ... on IssueComment { id url author { login url avatarUrl(size: 80) } createdAt body }
                       ... on ClosedEvent { id url createdAt actor { login url } }
                       ... on ReopenedEvent { id createdAt actor { login url } }
                       {{prFields}}
@@ -60,7 +61,7 @@ internal sealed partial class GitHubApi
         var page = ReadTimeline(subject, isPr, before == null);
         if (isPr)
             page = await CompleteReviewsAsync(page, subject, cancellationToken).ConfigureAwait(false);
-        return (page, before == null ? ReadSubject(subject, thread.Kind) : null);
+        return (page, before == null ? ReadSubject(subject, thread.Kind, includeConversation: true) : null);
     }
 
     // A review's comments and the PR timeline have independent cursors.
@@ -113,6 +114,11 @@ internal sealed partial class GitHubApi
         Uri.TryCreate(Text(source, "url"), UriKind.Absolute, out var url) &&
         url is { Scheme: "https", Host: "github.com", IsDefaultPort: true, UserInfo.Length: 0 } ? url : null;
 
+    private static Uri? AvatarUrl(JsonElement source) =>
+        Uri.TryCreate(Text(source, "avatarUrl"), UriKind.Absolute, out var url) &&
+        url is { Scheme: "https", Host: "avatars.githubusercontent.com", IsDefaultPort: true, UserInfo.Length: 0 }
+            ? url : null;
+
     private static void AddReviewComments(JsonElement review, List<ActivityEvent> events)
     {
         foreach (var comment in Nodes(review, "comments"))
@@ -123,7 +129,7 @@ internal sealed partial class GitHubApi
             var path = Text(comment, "path");
             events.Add(new ActivityEvent(id, ActivityKind.Comment, Text(author, "login") ?? "Ghost",
                 date.GetDateTimeOffset(), path == null ? "commented" : "commented on", Text(comment, "body")?.Trim() ?? "",
-                GitHubUrl(author), GitHubUrl(comment), path));
+                GitHubUrl(author), GitHubUrl(comment), path, AvatarUrl(author)));
         }
     }
 
@@ -142,13 +148,8 @@ internal sealed partial class GitHubApi
                     break;
                 case "PullRequestReview":
                     if (Text(node, "submittedAt") == null) break;
-                    var headline = Text(node, "state") switch
-                    {
-                        "APPROVED" => "approved these changes",
-                        "CHANGES_REQUESTED" => "requested changes",
-                        "DISMISSED" => "had their review dismissed",
-                        _ => "reviewed these changes",
-                    };
+                    var headline = ActivitySummary.ReviewAction(Text(node, "state"),
+                        Number(Field(node, "comments"), "totalCount") ?? 0);
                     Add(node, ActivityKind.Review, headline, "submittedAt");
                     AddReviewComments(node, events);
                     break;
@@ -186,7 +187,8 @@ internal sealed partial class GitHubApi
             var actor = Field(item, "author") is { ValueKind: JsonValueKind.Object } author ? author : Field(item, "actor");
             if (Text(item, "id") is { } id && Field(item, dateField) is { ValueKind: JsonValueKind.String } date)
                 events.Add(new ActivityEvent(id, kind, Text(actor, "login") ?? "Ghost", date.GetDateTimeOffset(), headline,
-                    Text(item, "body")?.Trim() ?? "", GitHubUrl(actor), GitHubUrl(item)));
+                    Text(item, "body")?.Trim() ?? "", GitHubUrl(actor), GitHubUrl(item), AvatarUrl: AvatarUrl(actor),
+                    ReviewState: kind == ActivityKind.Review ? Text(item, "state") : null));
         }
     }
 }

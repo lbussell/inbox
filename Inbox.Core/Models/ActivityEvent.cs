@@ -16,19 +16,20 @@ public sealed record ActivityEvent(
     string Body,
     Uri? ActorUrl = null,
     Uri? Url = null,
-    string? Target = null)
+    string? Target = null,
+    Uri? AvatarUrl = null,
+    string? ReviewState = null)
 {
     public string Headline => string.IsNullOrEmpty(Target) ? ActionText : $"{ActionText} {Target}";
 }
 
-public sealed record ActivitySummary(ActivityKind Kind, DateTimeOffset Timestamp, string? Actor, string? ReviewState = null)
+public sealed record ActivitySummary(ActivityKind Kind, DateTimeOffset Timestamp, string? Actor,
+    string? ReviewState = null, int ReviewComments = 0, string? Message = null)
 {
     public string? Label => Kind switch
     {
-        ActivityKind.Review when ReviewState == "APPROVED" => By("approved", "Approved"),
-        ActivityKind.Review when ReviewState == "CHANGES_REQUESTED" => By("requested changes", "Changes requested"),
         ActivityKind.Review when ReviewState == "DISMISSED" => "Review dismissed",
-        ActivityKind.Review => By("reviewed", "Reviewed"),
+        ActivityKind.Review => ReviewLabel(),
         ActivityKind.Comment => By("commented", "New comment"),
         ActivityKind.Commit => By("committed", "New commit"),
         ActivityKind.Merged => By("merged", "Pull request merged"),
@@ -38,6 +39,27 @@ public sealed record ActivitySummary(ActivityKind Kind, DateTimeOffset Timestamp
         ActivityKind.Draft => By("converted to draft", "Converted to draft"),
         _ => null,
     };
+
+    public static string ReviewAction(string? state, int count)
+    {
+        var comments = count == 1 ? "1 comment" : $"{count:N0} comments";
+        var suffix = count > 0 ? $" with {comments}" : "";
+        return state switch
+        {
+            "APPROVED" => "approved" + suffix,
+            "CHANGES_REQUESTED" => "requested changes" + suffix,
+            "DISMISSED" => "had their review dismissed",
+            _ when count == 1 => "left 1 review comment",
+            _ when count > 1 => $"left {count:N0} review comments",
+            _ => "left feedback",
+        };
+    }
+
+    private string ReviewLabel()
+    {
+        var action = ReviewAction(ReviewState, ReviewComments);
+        return By(action, char.ToUpperInvariant(action[0]) + action[1..]);
+    }
 
     private string By(string verb, string fallback) => string.IsNullOrWhiteSpace(Actor) ? fallback : $"{Actor} {verb}";
 }

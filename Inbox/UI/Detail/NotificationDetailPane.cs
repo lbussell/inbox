@@ -37,12 +37,12 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
                 .Center().Padding(32);
 
         var pad = p.IsNarrowLayout ? 16.0 : 24.0;
-        var header = Border(VStack(12,
+        var header = Border(VStack(8,
                 DetailHeader.Build(thread, p.DetailFocusRef, p.Actions, p.CompactCommands),
-                DetailHeader.BuildStatus(thread, p.SortOrder, p.Actions.SetSortOrder, p.CompactCommands))
+                DetailHeader.BuildStatus(thread, p.SortOrder, p.Actions, p.Now, p.CompactCommands))
                 .MaxWidth(ActivityTimeline.ColumnMaxWidth)
                 .HAlign(HorizontalAlignment.Stretch))
-            .Padding(pad, 16, pad, 12);
+            .Padding(pad, 12, pad, 12);
 
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto, GridSize.Auto, GridSize.Star(1)],
             header.Grid(0, 0),
@@ -107,7 +107,8 @@ internal sealed class Conversation : Component<NotificationDetailPaneProps>
                 ? items.OrderByDescending(a => a.Timestamp)
                 : items.OrderBy(a => a.Timestamp)).ToArray();
         }, page, p.SortOrder);
-        var entries = UseMemo(() => ActivityTimeline.BuildEntries(events, p.Now), events, p.Now.Date);
+        var entries = UseMemo(() => TimelineEntry.Build(thread, events, p.Now),
+            events, p.Now.Date, thread.Section, thread.LastReadAt?.UtcTicks ?? 0, thread.IsNewThread);
 
         Element feedback;
         if (resource is AsyncValue<TimelinePage>.Error error)

@@ -11,6 +11,12 @@ public enum SubjectState
 
 public enum CheckStatus { None, Pending, Passed, Failed }
 
+public sealed record BranchReference(string Label, Uri? Url);
+
+/// <summary>Metadata returned with the opening post, outside the sidebar's batched query.</summary>
+public sealed record ConversationInfo(Uri? AuthorUrl, Uri? AvatarUrl,
+    BranchReference? Base, BranchReference? Head, int? Additions, int? Deletions);
+
 public sealed record SubjectDetails(
     SubjectState State,
     string? Author,
@@ -21,7 +27,8 @@ public sealed record SubjectDetails(
     string? ReviewDecision,
     string? Title = null,
     DateTimeOffset? CreatedAt = null,
-    ActivitySummary? LatestActivity = null);
+    ActivitySummary? LatestActivity = null,
+    ConversationInfo? Conversation = null);
 
 /// <summary>One GitHub issue or PR. Id is the notification thread ID, not the issue number.</summary>
 public sealed record NotificationThread(
@@ -44,8 +51,8 @@ public sealed record NotificationThread(
     public Uri Url => new($"https://github.com/{Repository}/{(Kind == ThreadKind.Issue ? "issues" : "pull")}/{Number}");
     public Uri RepositoryUrl => new($"https://github.com/{Repository}");
     public Uri ChecksUrl => Kind == ThreadKind.PullRequest ? new Uri($"{Url}/checks") : Url;
+    public Uri FilesUrl => Kind == ThreadKind.PullRequest ? new Uri($"{Url}/files") : Url;
     public bool IsNewThread => Section == InboxSection.Inbox && (LastReadAt == null || Details?.CreatedAt > LastReadAt);
-    public string NewLabel => Kind == ThreadKind.Issue ? "New issue" : "New PR";
     public bool IsNewActivity(ActivityEvent activity) => Section == InboxSection.Inbox &&
         (IsNewThread || activity.Timestamp > LastReadAt);
     public bool DetailsUnavailable { get; init; }
@@ -76,6 +83,10 @@ public sealed record NotificationThread(
     };
 
     public string Summary => NewActivity ?? ReasonLabel;
+    public ActivitySummary? Preview => Section == InboxSection.Inbox &&
+        Details?.LatestActivity is { } item && (LastReadAt == null || item.Timestamp > LastReadAt) &&
+        (item.Kind == ActivityKind.Review || !string.IsNullOrWhiteSpace(item.Message))
+            ? item : null;
 
     internal NotificationThread WithActivitySince(NotificationThread? previous)
     {

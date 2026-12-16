@@ -264,7 +264,8 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                 var resurfaced = thread.Section == InboxSection.Inbox && prior is { Section: not InboxSection.Inbox };
                 var next = (thread with
                 {
-                    Details = prior?.Details,
+                    Details = !sameVersion && prior?.Details is { } old
+                        ? old with { Conversation = null, LatestActivity = null } : prior?.Details,
                     DetailsUnavailable = sameVersion && prior!.DetailsUnavailable && !retryUnavailable,
                 }).WithActivitySince(prior);
                 // Warm at most one viewport. The rest is requested by the
@@ -318,8 +319,12 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                         if (ct.IsCancellationRequested || !_items.TryGetValue(thread.Key, out var current) ||
                             current.Id != thread.Id || current.LastActivityAt != thread.LastActivityAt) continue;
                         if (subjects != null && subjects.TryGetValue(thread.Id, out var details))
+                        {
+                            // A fast detail request may have won the race with the sidebar.
+                            details = details with { Conversation = current.Details?.Conversation };
                             _items[thread.Key] = (current with { Details = details, DetailsUnavailable = false })
                                 .WithActivitySince(prior);
+                        }
                         else if (current.Details == null)
                             _items[thread.Key] = current with { DetailsUnavailable = true };
                         else continue;

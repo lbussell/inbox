@@ -544,6 +544,56 @@ public sealed class NotificationServiceTests
     }
 
     [TestMethod]
+    public async Task DelayedSidebarSummaryKeepsTheLoadedBranchDetailsWithoutExtraQueries()
+    {
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sidebar = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return Done(request) ? Page() : Page(Notice(1, type: "PullRequest"));
+            var query = await request.Content!.ReadAsStringAsync();
+            if (query.Contains("InboxSubjects"))
+            {
+                requested.TrySetResult();
+                Assert.Contains("timelineItems(last: 1,", query);
+                Assert.Contains("comments { totalCount }", query);
+                Assert.Contains("messageHeadline", query);
+                Assert.DoesNotContain("avatarUrl", query);
+                Assert.DoesNotContain("headRefName", query);
+                Assert.DoesNotContain("additions", query);
+                return await sidebar.Task;
+            }
+            Assert.Contains("headRefName", query);
+            Assert.Contains("additions deletions", query);
+            return Json("""
+                {"data":{"repository":{"subject":{
+                  "id":"pr","state":"OPEN","createdAt":"2026-12-14T14:00:00Z","body":"Description",
+                  "headRefName":"dev/topic","baseRefName":"main","additions":12,"deletions":1,
+                  "timelineItems":{"nodes":[]}
+                }}}}
+                """);
+        });
+        using var service = Service(transport);
+        var refresh = service.RefreshAsync(false, Ct);
+        await requested.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        await service.GetTimelineAsync(service.Snapshot.Threads.Single(), null, Ct);
+        sidebar.SetResult(Json("""
+            {"data":{"r0":{"s1":{"state":"OPEN","timelineItems":{"nodes":[
+              {"__typename":"PullRequestReview","state":"APPROVED","submittedAt":"2026-12-15T11:00:00Z",
+               "author":{"login":"sam"},"comments":{"totalCount":2}}
+            ]}}}}}
+            """));
+        await refresh;
+        Assert.IsNull(service.Snapshot.RefreshError);
+        var current = service.Snapshot.Threads.Single();
+        Assert.AreEqual("sam approved with 2 comments", current.Summary);
+        Assert.AreEqual("dev/topic", current.Details?.Conversation?.Head?.Label);
+        Assert.AreEqual(12, current.Details?.Conversation?.Additions);
+        Assert.AreEqual(2, transport.Requests.Count(r => r.Method == HttpMethod.Post));
+    }
+
+    [TestMethod]
     public async Task SelectingAnItemResolvesStateWhenTheBatchReturnedPartialData()
     {
         var transport = new Transport(async request =>

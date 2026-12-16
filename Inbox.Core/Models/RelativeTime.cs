@@ -1,11 +1,11 @@
 using System.Globalization;
 
-namespace Inbox.UI.Shared;
+namespace Inbox.Models;
 
 /// <summary>
 /// Culture-aware relative and absolute timestamp formatting.
 /// </summary>
-internal static class RelativeTime
+public static class RelativeTime
 {
     public static string FormatShort(DateTimeOffset timestamp, DateTimeOffset now)
     {
@@ -17,6 +17,7 @@ internal static class RelativeTime
         if (diff.TotalMinutes < 60) return $"{(int)diff.TotalMinutes}m";
         if (localTs.Date == localNow.Date) return $"{(int)diff.TotalHours}h";
         if (localTs.Date == localNow.Date.AddDays(-1)) return "Yesterday";
+        if (localTs.Year != localNow.Year) return localTs.ToString("MMM d, yyyy", CultureInfo.CurrentCulture);
         if (diff.TotalDays < 7) return localTs.ToString("ddd", CultureInfo.CurrentCulture);
         return localTs.ToString("MMM d", CultureInfo.CurrentCulture);
     }
@@ -42,6 +43,7 @@ internal static class RelativeTime
         {
             return $"Yesterday at {localTs.ToString("t", CultureInfo.CurrentCulture)}";
         }
+        if (localTs.Year != localNow.Year) return localTs.ToString("D", CultureInfo.CurrentCulture);
         if (diff.TotalDays < 7)
         {
             var culture = CultureInfo.CurrentCulture;
@@ -57,16 +59,33 @@ internal static class RelativeTime
 
         if (localTs.Date == localNow.Date) return "Today";
         if (localTs.Date == localNow.Date.AddDays(-1)) return "Yesterday";
-        if ((localNow.Date - localTs.Date).TotalDays < 7)
-        {
-            return localTs.ToString("dddd, MMM d", CultureInfo.CurrentCulture);
-        }
-        return localTs.ToString("D", CultureInfo.CurrentCulture);
+        return localTs.ToString(localTs.Year == localNow.Year ? "dddd, MMM d" : "dddd, MMM d, yyyy",
+            CultureInfo.CurrentCulture);
+    }
+
+    public static string FormatAge(DateTimeOffset timestamp, DateTimeOffset now)
+    {
+        var elapsed = now - timestamp;
+        if (elapsed.TotalMinutes < 1) return "just now";
+        if (elapsed.TotalMinutes < 60) return Ago((int)elapsed.TotalMinutes, "minute");
+        if (elapsed.TotalHours < 24) return Ago((int)elapsed.TotalHours, "hour");
+        if (elapsed.Days < 7) return Ago(elapsed.Days, "day");
+        if (elapsed.Days < 30) return Ago(elapsed.Days / 7, "week");
+        var local = timestamp.ToLocalTime();
+        return "on " + local.ToString(local.Year == now.ToLocalTime().Year ? "MMM d" : "MMM d, yyyy",
+            CultureInfo.CurrentCulture);
+
+        static string Ago(int count, string unit) => $"{count} {unit}{(count == 1 ? "" : "s")} ago";
     }
 
     public static string FormatTimeOfDay(DateTimeOffset timestamp) =>
         timestamp.ToLocalTime().ToString("t", CultureInfo.CurrentCulture);
 
-    public static string FormatFullDateTime(DateTimeOffset timestamp) =>
-        timestamp.ToLocalTime().ToString("f", CultureInfo.CurrentCulture);
+    public static string FormatFullDateTime(DateTimeOffset timestamp)
+    {
+        var local = timestamp.ToLocalTime();
+        return local.Year == DateTime.Now.Year
+            ? $"{local:dddd, MMM d} at {local:t}"
+            : local.ToString("f", CultureInfo.CurrentCulture);
+    }
 }

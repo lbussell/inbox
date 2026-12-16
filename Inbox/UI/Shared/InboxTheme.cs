@@ -18,17 +18,31 @@ internal static class InboxTheme
     public static ThemeRef Merged => Theme.Ref("GitHubMergedBrush");
     public static ThemeRef Closed => Theme.Ref("GitHubClosedBrush");
     public static ThemeRef Muted => Theme.Ref("GitHubMutedBrush");
+    public static ThemeRef Canvas => Theme.Ref("GitHubCanvasBrush");
+    public static ThemeRef Inset => Theme.Ref("GitHubInsetBrush");
+    public static ThemeRef Outline => Theme.Ref("GitHubOutlineBrush");
+    public static ThemeRef CodeFill => Theme.Ref("GitHubCodeBrush");
+    public static ThemeRef OnState => Theme.Ref("GitHubOnStateBrush");
 
     // Match Primer's foreground tokens in light/dark themes. Use the system's
     // text color in contrast themes and preserve the different icon shapes.
     public static void Register()
     {
-        (string Key, string Light, string Dark)[] colors =
+        (string Key, string Light, string Dark, bool Background)[] colors =
         [
-            ("GitHubOpenBrush", "#1A7F37", "#3FB950"),
-            ("GitHubMergedBrush", "#8250DF", "#AB7DF8"),
-            ("GitHubClosedBrush", "#CF222E", "#F85149"),
-            ("GitHubMutedBrush", "#59636E", "#9198A1"),
+            ("GitHubOpenBrush", "#1A7F37", "#3FB950", false),
+            ("GitHubMergedBrush", "#8250DF", "#AB7DF8", false),
+            ("GitHubClosedBrush", "#CF222E", "#F85149", false),
+            ("GitHubMutedBrush", "#59636E", "#A1ABB6", false),
+            ("GitHubCanvasBrush", "#FFFFFF", "#0D1117", true),
+            ("GitHubInsetBrush", "#F6F8FA", "#151B23", true),
+            ("GitHubOutlineBrush", "#D1D9E0", "#3D444D", false),
+            ("GitHubCodeBrush", "#EFF1F3", "#262C36", true),
+            ("GitHubOnStateBrush", "#FFFFFF", "#FFFFFF", false),
+            ("GitHubOpenStateBrush", "#1A7F37", "#238636", true),
+            ("GitHubClosedStateBrush", "#CF222E", "#C52233", true),
+            ("GitHubMergedStateBrush", "#8250DF", "#7641D0", true),
+            ("GitHubNeutralStateBrush", "#59636E", "#59636E", true),
         ];
         var sb = new StringBuilder("""
             <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
@@ -38,13 +52,13 @@ internal static class InboxTheme
         foreach (var theme in new[] { "Light", "Dark", "HighContrast" })
         {
             sb.Append($"<ResourceDictionary x:Key=\"{theme}\">");
-            foreach (var (key, light, dark) in colors)
+            foreach (var (key, light, dark, background) in colors)
             {
                 var color = theme switch
                 {
                     "Light" => light,
                     "Dark" => dark,
-                    _ => "{ThemeResource SystemColorWindowTextColor}",
+                    _ => background ? "{ThemeResource SystemColorWindowColor}" : "{ThemeResource SystemColorWindowTextColor}",
                 };
                 sb.Append($"<SolidColorBrush x:Key=\"{key}\" Color=\"{color}\" />");
             }
@@ -56,11 +70,11 @@ internal static class InboxTheme
 
     public static TextBlockElement SecondaryCaption(string text) => Caption(text).Foreground(Theme.SecondaryText);
 
-    public static Element UnreadLabel(string text) =>
+    public static Element NewLabel() =>
         Grid(columns: [GridSize.Auto], rows: [GridSize.Auto],
-            Border(Empty()).Background(Theme.Accent).Opacity(0.12).CornerRadius(4).Grid(0, 0),
-            Caption(text).SemiBold().Foreground(Theme.AccentText).Margin(6, 1).Grid(0, 0))
-            .VAlign(VerticalAlignment.Center);
+            Border(Empty()).Background(Theme.Accent).Opacity(0.11).CornerRadius(9).Grid(0, 0),
+            Caption("New").FontSize(11).SemiBold().Foreground(Theme.AccentText).Margin(6, 1).Grid(0, 0))
+            .VAlign(VerticalAlignment.Center).ToolTip("You haven’t marked this conversation as read");
 
     public static Element Glyph(string glyph, double size, ThemeRef foreground) =>
         TextBlock(glyph).FontSize(size).FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets")

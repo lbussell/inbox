@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Inbox.Models;
+using Inbox.UI.Shared;
 using Markdig;
 using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
@@ -63,13 +64,18 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                     break;
                 case LeafBlock { Inline: { } inlines }:
                     var paragraph = Body("").IsTextSelectionEnabled().TextWrapping(TextWrapping.Wrap)
+                        .LineHeight(block is HeadingBlock ? 0 : 21)
                         .Set(text =>
                         {
                             if (ReferenceEquals(text.Tag, inlines)) return;
                             text.Tag = inlines;
+                            text.TextHighlighters.Clear();
                             text.Inlines.Clear();
                             Append(text.Inlines, inlines, Props.Repository);
-                        });
+                            StyleCode(text, null);
+                        })
+                        .OnMount(text => text.ActualThemeChanged += StyleCode)
+                        .OnUnmount(text => text.ActualThemeChanged -= StyleCode);
                     if (block is HeadingBlock h)
                         paragraph = paragraph.SemiBold().FontSize(h.Level <= 2 ? 18 : 16);
                     else if (isHeader)
@@ -104,7 +110,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
             open.Parent.AddRange(elements);
             elements = open.Parent;
         }
-        return elements.Count == 0 ? Empty() : VStack(8, elements.ToArray());
+        return elements.Count == 0 ? Empty() : VStack(container is ListItemBlock ? 6 : 14, elements.ToArray());
     }
 
     private static string PlainText(string html) => WebUtility.HtmlDecode(Tags.Replace(html, "")).Trim();
@@ -133,7 +139,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
 
     private static Element CodePanel(string text)
     {
-        var content = Body(text.TrimEnd()).FontFamily(Monospace).FontSize(13)
+        var content = Body(text.TrimEnd()).FontFamily(Monospace).FontSize(12).LineHeight(18)
             .IsTextSelectionEnabled().TextWrapping(TextWrapping.NoWrap);
         return Border(ScrollViewer(content) with
             {
@@ -142,7 +148,42 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                 VerticalScrollMode = ScrollMode.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             })
-            .Background(Theme.SubtleFill).CornerRadius(4).Padding(12, 10);
+            .Background(InboxTheme.Inset).CornerRadius(6).Padding(16, 12);
+    }
+
+    // Keep inline code in the selectable paragraph. Highlighter ranges are
+    // measured in UTF-16 across the rendered runs, not the Markdown source.
+    private static void StyleCode(FrameworkElement element, object? _)
+    {
+        if (element is not TextBlock text) return;
+        text.TextHighlighters.Clear();
+        var offset = 0;
+        TextHighlighter? spans = null;
+        Visit(text.Inlines, false);
+        if (spans != null) text.TextHighlighters.Add(spans);
+
+        void Visit(InlineCollection runs, bool insideLink)
+        {
+            foreach (var inline in runs)
+            {
+                if (inline is Run run)
+                {
+                    if (!insideLink && run.FontFamily?.Source == Monospace && run.Text.Length > 0)
+                    {
+                        var dark = text.ActualTheme == ElementTheme.Dark;
+                        spans ??= new TextHighlighter
+                        {
+                            Background = ThemeRef.Resolve(InboxTheme.CodeFill.ResourceKey, dark) as Brush,
+                            Foreground = ThemeRef.Resolve(Theme.PrimaryText.ResourceKey, dark) as Brush,
+                        };
+                        spans.Ranges.Add(new TextRange { StartIndex = offset, Length = run.Text.Length });
+                    }
+                    offset += run.Text.Length;
+                }
+                else if (inline is Span span) Visit(span.Inlines, insideLink || span is Hyperlink);
+                else if (inline is LineBreak) offset++;
+            }
+        }
     }
 
     private static void Append(InlineCollection target, ContainerInline content, string? repository = null)
@@ -158,7 +199,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                 foreach (var reference in GitHubReference.Find(text, repository))
                 {
                     if (reference.Index > pos) target.Add(new Run { Text = text[pos..reference.Index] });
-                    target.Add(GitHubLinks.Text(reference.Text, reference.Url, $"Open {reference.Text} on GitHub"));
+                    target.Add(GitHubLinks.Prose(reference.Text, reference.Url));
                     pos = reference.Index + reference.Text.Length;
                 }
                 if (pos < text.Length) target.Add(new Run { Text = text[pos..] });
@@ -167,7 +208,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
             Inline? inline = node switch
             {
                 LiteralInline literal => new Run { Text = literal.Content.ToString() },
-                CodeInline code => new Run { Text = code.Content, FontFamily = new FontFamily(Monospace) },
+                CodeInline code => new Run { Text = code.Content, FontFamily = new FontFamily(Monospace), FontSize = 12 },
                 HtmlEntityInline entity => new Run { Text = entity.Transcoded.ToString() },
                 LineBreakInline => new LineBreak(),
                 HtmlInline html when html.Tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) => new LineBreak(),

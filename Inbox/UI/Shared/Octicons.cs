@@ -14,7 +14,7 @@ internal static class Octicons
 {
     private static readonly Dictionary<(string Name, Color Color), SvgImageSource> Sources = [];
 
-    public static Element Subject(NotificationThread thread, double size = 16)
+    public static Element Subject(NotificationThread thread, double size = 16, bool onState = false)
     {
         var (icon, color) = (thread.Kind, thread.State) switch
         {
@@ -32,11 +32,13 @@ internal static class Octicons
             _ => ("issue-opened", InboxTheme.Muted),
         };
         var locked = thread.Details?.IsLocked == true ? ", locked" : "";
-        return Build(icon, color, size).ToolTip($"{thread.KindLabel} · {thread.StateLabel}{locked}");
+        return Build(icon, onState ? InboxTheme.OnState : color, size).ToolTip($"{thread.KindLabel} · {thread.StateLabel}{locked}");
     }
 
-    public static Element Event(ActivityKind kind, NotificationThread thread) => kind switch
+    public static Element Event(ActivityEvent activity, NotificationThread thread) => activity.Kind switch
     {
+        ActivityKind.Review when activity.ReviewState == "APPROVED" => Check(false),
+        ActivityKind.Review when activity.ReviewState == "CHANGES_REQUESTED" => Check(true),
         ActivityKind.Opened => Build(thread.Kind == ThreadKind.Issue ? "issue-opened" : "git-pull-request", InboxTheme.Open),
         ActivityKind.Commit => Build("git-commit", InboxTheme.Muted),
         ActivityKind.Merged => Build("git-merge", InboxTheme.Merged),

@@ -189,7 +189,6 @@ public sealed class ThreadTests
             new("opened", ActivityKind.Opened, "bot", Time.AddHours(-2), "opened", ""),
             new("review", ActivityKind.Review, "joperezr", Time, "approved", ""),
         ];
-        Assert.AreEqual("New PR", pr.NewLabel);
         Assert.AreEqual("joperezr approved", pr.Summary);
         Assert.IsTrue(pr.IsNewThread);
         Assert.IsTrue(events.All(pr.IsNewActivity));
@@ -218,7 +217,6 @@ public sealed class ThreadTests
         Assert.IsTrue(item.IsNewActivity(after));
         var updated = item with { Details = item.Details! with { CreatedAt = Time.AddSeconds(1) } };
         Assert.IsTrue(updated.IsNewThread);
-        Assert.AreEqual("New issue", updated.NewLabel);
         Assert.IsTrue(updated.IsNewActivity(before));
     }
 

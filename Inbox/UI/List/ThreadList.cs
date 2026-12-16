@@ -78,6 +78,13 @@ internal sealed class ThreadList : Component<ThreadListProps>
             InboxTheme.SecondaryCaption($"{count:N0}").VAlign(VerticalAlignment.Center));
         return Button(content, () => actions.ToggleGroup(group.Group))
             .SubtleButton()
+            // The ListViewItem supplies the full-row hover. Keep the native
+            // button's focus rectangle without drawing a second fill inside it.
+            .Resources(r => r
+                .Set("SubtleButtonBackgroundPointerOver", "transparent")
+                .Set("SubtleButtonBackgroundPressed", "transparent")
+                .Set("SubtleButtonBorderBrushPointerOver", "transparent")
+                .Set("SubtleButtonBorderBrushPressed", "transparent"))
             .Set(button => button.HorizontalContentAlignment = HorizontalAlignment.Left)
             .HAlign(HorizontalAlignment.Stretch)
             .Padding(4, 6)

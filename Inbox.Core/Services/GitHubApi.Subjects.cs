@@ -54,11 +54,17 @@ internal sealed partial class GitHubApi
             : "stateReason";
         var latest = includeLatest && thread.Section == InboxSection.Inbox
             ? LatestActivityFields(thread.Kind == ThreadKind.PullRequest) : "";
-        var author = includeLatest ? "author { login }" : "author { login url }";
-        return $"title state createdAt locked {author} {comments} {state} {latest}";
+        var author = includeLatest ? "author { login }" : "author { login url avatarUrl(size: 80) }";
+        var branches = !includeLatest && thread.Kind == ThreadKind.PullRequest ? """
+            additions deletions
+            baseRefName baseRef { name } baseRepository { url }
+            headRefName headRef { name } headRepository { url }
+            """ : "";
+        return $"title state createdAt locked {author} {comments} {state} {latest} {branches}";
     }
 
-    // Request only the last event's actor and action in the existing batch.
+    // Fetch only the last event's preview in the existing batch. The review
+    // count includes comments beyond the first page without loading their text.
     // The detail query already has these fields in its full timeline.
     private static string LatestActivityFields(bool isPr)
     {
@@ -66,14 +72,14 @@ internal sealed partial class GitHubApi
             ... on MergedEvent { createdAt actor { login } }
             ... on ConvertToDraftEvent { createdAt actor { login } }
             ... on ReadyForReviewEvent { createdAt actor { login } }
-            ... on PullRequestCommit { commit { committedDate author { name user { login } } } }
-            ... on PullRequestReview { author { login } state submittedAt }
+            ... on PullRequestCommit { commit { committedDate messageHeadline author { name user { login } } } }
+            ... on PullRequestReview { author { login } state submittedAt body comments { totalCount } }
             """ : "";
         return $$"""
             timelineItems(last: 1, itemTypes: [{{TimelineTypes(isPr)}}]) {
               nodes {
                 __typename
-                ... on IssueComment { createdAt author { login } }
+                ... on IssueComment { createdAt author { login } body }
                 ... on ClosedEvent { createdAt actor { login } }
                 ... on ReopenedEvent { createdAt actor { login } }
                 {{prFields}}
@@ -108,10 +114,32 @@ internal sealed partial class GitHubApi
         var author = Field(Field(latest, "commit"), "author");
         var actor = Text(Field(latest, "author"), "login") ?? Text(Field(latest, "actor"), "login")
             ?? Text(Field(author, "user"), "login") ?? Text(author, "name");
-        return new ActivitySummary(kind.Value, when.GetDateTimeOffset(), actor, Text(latest, "state"));
+        var message = (kind == ActivityKind.Commit ? Text(Field(latest, "commit"), "messageHeadline")
+            : Text(latest, "body"))?.Trim();
+        // Retain only enough source for a two-line Markdown preview.
+        if (message is { Length: > 1024 })
+            message = message[..(char.IsHighSurrogate(message[1023]) ? 1023 : 1024)];
+        var count = Number(Field(latest, "comments"), "totalCount") ?? 0;
+        return new ActivitySummary(kind.Value, when.GetDateTimeOffset(), actor, Text(latest, "state"), count, message);
     }
 
-    internal static SubjectDetails ReadSubject(JsonElement subject, ThreadKind kind)
+    private static int? Number(JsonElement source, string field) =>
+        Field(source, field) is { ValueKind: JsonValueKind.Number } number ? number.GetInt32() : null;
+
+    private static BranchReference? Branch(JsonElement subject, string side)
+    {
+        if (Text(subject, side + "RefName") is not { Length: > 0 } name) return null;
+        var repository = GitHubUrl(Field(subject, side + "Repository"));
+        var owner = repository?.Segments.ElementAtOrDefault(1)?.TrimEnd('/');
+        var label = string.IsNullOrEmpty(owner) ? name : $"{owner}:{name}";
+        // GitHub retains the name of a deleted branch even after its ref disappears.
+        if (repository == null || Field(subject, side + "Ref").ValueKind != JsonValueKind.Object)
+            return new BranchReference(label, null);
+        var path = string.Join("/", name.Split('/').Select(Uri.EscapeDataString));
+        return new BranchReference(label, new Uri($"{repository}/tree/{path}"));
+    }
+
+    internal static SubjectDetails ReadSubject(JsonElement subject, ThreadKind kind, bool includeConversation = false)
     {
         var state = (kind, Text(subject, "state")) switch
         {
@@ -141,7 +169,14 @@ internal sealed partial class GitHubApi
             checks, Field(Field(subject, "comments"), "totalCount") is { ValueKind: JsonValueKind.Number } count
                 ? count.GetInt32() : comments.Length, comments, Text(subject, "reviewDecision"), Text(subject, "title"),
             Field(subject, "createdAt") is { ValueKind: JsonValueKind.String } opened ? opened.GetDateTimeOffset() : null,
-            ReadLatest(subject));
+            ReadLatest(subject), includeConversation ? ReadConversationInfo(subject) : null);
+    }
+
+    private static ConversationInfo ReadConversationInfo(JsonElement subject)
+    {
+        var author = Field(subject, "author");
+        return new ConversationInfo(GitHubUrl(author), AvatarUrl(author), Branch(subject, "base"), Branch(subject, "head"),
+            Number(subject, "additions"), Number(subject, "deletions"));
     }
 
     private static (string Owner, string Name) SplitRepository(NotificationThread thread)

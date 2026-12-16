@@ -38,9 +38,20 @@ public sealed class GitHubLiveTests
         {
             var (timeline, subject) = await api.GetTimelineAsync(thread, null, ct);
             Assert.IsNotNull(subject);
+            Assert.IsNotNull(subject.Conversation);
+            Assert.IsNull(details[thread.Id].Conversation);
+            if (thread.Kind == ThreadKind.PullRequest)
+            {
+                Assert.IsNotNull(subject.Conversation.Base);
+                Assert.IsNotNull(subject.Conversation.Head);
+                Assert.IsNotNull(subject.Conversation.Additions);
+                Assert.IsNotNull(subject.Conversation.Deletions);
+            }
             Assert.AreNotEqual(SubjectState.Unknown, subject.State);
             var opening = timeline.Events.Single(e => e.Kind == ActivityKind.Opened);
             Assert.IsNotNull(opening.Url);
+            Assert.AreEqual(subject.Conversation.AuthorUrl, opening.ActorUrl);
+            Assert.AreEqual(subject.Conversation.AvatarUrl, opening.AvatarUrl);
             Assert.AreEqual(subject.CreatedAt, opening.Timestamp);
             foreach (var activity in timeline.Events)
             {
