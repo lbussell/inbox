@@ -85,5 +85,20 @@ public sealed class TimedLoadTests
         Assert.AreEqual(initialQueries, counter.Graph, "Fetching older summaries should not fetch conversation details.");
         Assert.IsTrue(month.CoversRange);
         Assert.IsTrue(month.Threads.All(t => bounds.Contains(t.LastActivityAt)));
+
+        if (viewport.Length < 2) return;
+        var other = viewport.First(t => t.Id != thread.Id);
+        await service.GetTimelineAsync(other, null, ct);
+        var before = (counter.Pages, counter.Graph);
+        var revisit = Stopwatch.StartNew();
+        var firstView = service.GetCachedConversation(thread);
+        var secondView = service.GetCachedConversation(other);
+        revisit.Stop();
+        Assert.IsNotNull(firstView);
+        Assert.IsNotNull(secondView);
+        Assert.IsTrue(service.GetTimelineAsync(thread, null, ct).IsCompletedSuccessfully);
+        Assert.IsTrue(service.GetTimelineAsync(other, null, ct).IsCompletedSuccessfully);
+        Assert.AreEqual(before, (counter.Pages, counter.Graph));
+        Console.WriteLine($"Two cached conversation lookups {revisit.Elapsed.TotalMilliseconds:F2} ms. Zero network requests.");
     }
 }

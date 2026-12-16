@@ -15,6 +15,7 @@ namespace Inbox.UI.Detail;
 internal sealed record NotificationDetailPaneProps(
     NotificationThread? Thread,
     INotificationService Service,
+    long ConversationRevision,
     bool IsNarrowLayout,
     bool CompactCommands,
     ActivitySortOrder SortOrder,
@@ -27,6 +28,7 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
     public override Element Render()
     {
         var p = Props;
+        var panes = UseMemo(() => new RecentConversations(), p.Service, p.ConversationRevision, p.Thread?.Section);
         if (p.Thread is not { } thread)
             return VStack(10,
                 InboxTheme.Glyph(Glyphs.Inbox, 32, Theme.SecondaryText).HAlign(HorizontalAlignment.Center),
@@ -42,17 +44,49 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
                 .HAlign(HorizontalAlignment.Stretch))
             .Padding(pad, 16, pad, 12);
 
-        var body = Component<Conversation, NotificationDetailPaneProps>(p)
-            .WithKey($"{thread.Id}-{thread.LastActivityAt.UtcTicks}");
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto, GridSize.Auto, GridSize.Star(1)],
             header.Grid(0, 0),
             Border(Empty()).Height(1).Background(Theme.DividerStroke).Grid(1, 0),
-            body.Grid(2, 0));
+            panes.Show(p).Grid(2, 0));
+    }
+
+    // Recreating the virtualized rows and Markdown of a loaded timeline can
+    // cost more than a frame. Keep just the last two views in stable slots so
+    // going back also preserves the reader's scroll position.
+    private sealed class RecentConversations
+    {
+        private readonly NotificationDetailPaneProps?[] _slots = new NotificationDetailPaneProps?[2];
+        private int _active;
+
+        public Element Show(NotificationDetailPaneProps next)
+        {
+            if (_slots[_active]?.Thread is { } previous && previous.Id != next.Thread!.Id)
+            {
+                // Let the service retain unfinished requests. No need to build
+                // their UI offscreen if the reader has already moved on.
+                if (next.Service.GetCachedConversation(previous) == null) _slots[_active] = null;
+                _active = 1 - _active;
+            }
+            _slots[_active] = next;
+            return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Star(1)], Slot(0), Slot(1));
+        }
+
+        private Element Slot(int index)
+        {
+            if (_slots[index] is not { Thread: { } thread } view) return Empty();
+            var conversation = Component<Conversation, NotificationDetailPaneProps>(view)
+                .WithKey($"{view.ConversationRevision}-{thread.Id}-{thread.LastActivityAt.UtcTicks}");
+            return Border(conversation).IsVisible(index == _active);
+        }
     }
 }
 
 internal sealed class Conversation : Component<NotificationDetailPaneProps>
 {
+    // The service owns retention. A process-wide Reactor query must not revive
+    // an old page after an account change, a notification, or a manual refresh.
+    private static readonly ResourceOptions Options = new(CacheTime: TimeSpan.Zero);
+
     public override Element Render()
     {
         var p = Props;
@@ -64,7 +98,7 @@ internal sealed class Conversation : Component<NotificationDetailPaneProps>
         var resource = UseResource(
             ct => cursor == null && cached != null
                 ? Task.FromResult(cached) : p.Service.GetTimelineAsync(thread, cursor, ct),
-            [p.Service, thread.Id, cursor ?? "", retry]);
+            [p.Service, p.ConversationRevision, thread.Id, thread.LastActivityAt.UtcTicks, cursor ?? "", retry], Options);
         var page = resource is AsyncValue<TimelinePage>.Data data ? data.Value : cursor == null ? cached : null;
         var events = UseMemo(() =>
         {
