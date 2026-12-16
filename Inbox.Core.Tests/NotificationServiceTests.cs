@@ -337,6 +337,41 @@ public sealed class NotificationServiceTests
     }
 
     [TestMethod]
+    public async Task ReadCoversActivityAfterTheNotificationAndBeforeTheClick()
+    {
+        var clock = new Clock();
+        var returned = false;
+        var transport = new Transport(request => Task.FromResult(request.Method.Method switch
+        {
+            "PATCH" => new HttpResponseMessage(HttpStatusCode.ResetContent),
+            "POST" => Details(returned),
+            _ when Done(request) => Page(),
+            _ => Page(Notice(1, hour: returned ? 13 : 12)),
+        }));
+        using var service = Service(transport, clock);
+        await service.RefreshAsync(false, Ct);
+        var first = service.Snapshot.Threads.Single();
+        var comment = new ActivityEvent("seen", ActivityKind.Comment, "dev",
+            first.LastActivityAt.AddMinutes(10), "commented", "");
+        Assert.IsTrue(first.IsNewActivity(comment));
+
+        clock.Now = first.LastActivityAt.AddMinutes(20);
+        var clicked = clock.Now;
+        Assert.AreEqual(1, await service.MoveAsync([first], InboxSection.Read, Ct));
+        Assert.AreEqual(clicked, service.Snapshot.Threads.Single().LastReadAt);
+        returned = true;
+        clock.Now = first.LastActivityAt.AddHours(1);
+        await service.RefreshAsync(true, Ct);
+        var current = service.Snapshot.Threads.Single();
+        Assert.AreEqual(InboxSection.Inbox, current.Section);
+        Assert.AreEqual(clicked, current.LastReadAt);
+        Assert.IsFalse(current.IsNewThread);
+        Assert.IsFalse(current.IsNewActivity(comment));
+        Assert.IsTrue(current.IsNewActivity(comment with { Timestamp = clicked.AddSeconds(1) }));
+        Assert.AreEqual("1 new comment", current.Summary);
+    }
+
+    [TestMethod]
     public async Task PartialBulkFailureKeepsSuccessfulMovesAndLeavesTheRestInRead()
     {
         var transport = new Transport(request => Task.FromResult(request.Method.Method switch
@@ -650,12 +685,14 @@ public sealed class NotificationServiceTests
         var loaded = await service.GetTimelineAsync(item, null, Ct);
         Assert.AreEqual(2, loads);
         Assert.AreSame(loaded, service.GetCachedConversation(item));
+        var signedInRevision = service.Snapshot.ConversationRevision;
         signedIn = false;
         await service.RefreshAsync(true, Ct);
         Assert.IsNull(service.GetCachedConversation(item));
         signedIn = true;
         await service.RefreshAsync(false, Ct);
         Assert.IsNull(service.GetCachedConversation(item));
+        Assert.AreNotEqual(signedInRevision, service.Snapshot.ConversationRevision);
     }
 
     [TestMethod]

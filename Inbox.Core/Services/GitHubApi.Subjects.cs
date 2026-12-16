@@ -44,7 +44,7 @@ internal sealed partial class GitHubApi
         return result;
     }
 
-    private static string SubjectFields(NotificationThread thread)
+    private static string SubjectFields(NotificationThread thread, bool includeLatest = true)
     {
         var comments = thread is { Section: InboxSection.Inbox, LastReadAt: not null }
             ? "comments(last: 10) { totalCount nodes { createdAt } }"
@@ -52,7 +52,63 @@ internal sealed partial class GitHubApi
         var state = thread.Kind == ThreadKind.PullRequest
             ? "isDraft reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
             : "stateReason";
-        return $"title state locked author {{ login }} {comments} {state}";
+        var latest = includeLatest && thread.Section == InboxSection.Inbox
+            ? LatestActivityFields(thread.Kind == ThreadKind.PullRequest) : "";
+        var author = includeLatest ? "author { login }" : "author { login url }";
+        return $"title state createdAt locked {author} {comments} {state} {latest}";
+    }
+
+    // Request only the last event's actor and action in the existing batch.
+    // The detail query already has these fields in its full timeline.
+    private static string LatestActivityFields(bool isPr)
+    {
+        var prFields = isPr ? """
+            ... on MergedEvent { createdAt actor { login } }
+            ... on ConvertToDraftEvent { createdAt actor { login } }
+            ... on ReadyForReviewEvent { createdAt actor { login } }
+            ... on PullRequestCommit { commit { committedDate author { name user { login } } } }
+            ... on PullRequestReview { author { login } state submittedAt }
+            """ : "";
+        return $$"""
+            timelineItems(last: 1, itemTypes: [{{TimelineTypes(isPr)}}]) {
+              nodes {
+                __typename
+                ... on IssueComment { createdAt author { login } }
+                ... on ClosedEvent { createdAt actor { login } }
+                ... on ReopenedEvent { createdAt actor { login } }
+                {{prFields}}
+              }
+            }
+            """;
+    }
+
+    private static ActivitySummary? ReadLatest(JsonElement subject)
+    {
+        var latest = Nodes(subject, "timelineItems").LastOrDefault();
+        var kind = Text(latest, "__typename") switch
+        {
+            "PullRequestReview" => ActivityKind.Review,
+            "PullRequestCommit" => ActivityKind.Commit,
+            "IssueComment" => ActivityKind.Comment,
+            "MergedEvent" => ActivityKind.Merged,
+            "ClosedEvent" => ActivityKind.Closed,
+            "ReopenedEvent" => ActivityKind.Reopened,
+            "ReadyForReviewEvent" => ActivityKind.Ready,
+            "ConvertToDraftEvent" => ActivityKind.Draft,
+            _ => (ActivityKind?)null,
+        };
+        if (kind == null) return null;
+        var when = kind switch
+        {
+            ActivityKind.Commit => Field(Field(latest, "commit"), "committedDate"),
+            ActivityKind.Review => Field(latest, "submittedAt"),
+            _ => Field(latest, "createdAt"),
+        };
+        if (when.ValueKind != JsonValueKind.String) return null;
+        var author = Field(Field(latest, "commit"), "author");
+        var actor = Text(Field(latest, "author"), "login") ?? Text(Field(latest, "actor"), "login")
+            ?? Text(Field(author, "user"), "login") ?? Text(author, "name");
+        return new ActivitySummary(kind.Value, when.GetDateTimeOffset(), actor, Text(latest, "state"));
     }
 
     internal static SubjectDetails ReadSubject(JsonElement subject, ThreadKind kind)
@@ -83,7 +139,9 @@ internal sealed partial class GitHubApi
         var comments = Nodes(subject, "comments").Select(c => c.GetProperty("createdAt").GetDateTimeOffset()).ToArray();
         return new SubjectDetails(state, Text(Field(subject, "author"), "login"), Flag(subject, "locked"),
             checks, Field(Field(subject, "comments"), "totalCount") is { ValueKind: JsonValueKind.Number } count
-                ? count.GetInt32() : comments.Length, comments, Text(subject, "reviewDecision"), Text(subject, "title"));
+                ? count.GetInt32() : comments.Length, comments, Text(subject, "reviewDecision"), Text(subject, "title"),
+            Field(subject, "createdAt") is { ValueKind: JsonValueKind.String } opened ? opened.GetDateTimeOffset() : null,
+            ReadLatest(subject));
     }
 
     private static (string Owner, string Name) SplitRepository(NotificationThread thread)

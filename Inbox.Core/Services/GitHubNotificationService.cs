@@ -189,13 +189,17 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     // API identity, so late results cannot populate a different range.
     private void ResetAccount(GitHubApi? api)
     {
+        var revision = _snapshot.ConversationRevision + (_api == null ? 0 : 1);
         ResetConversations();
         _api = api;
         _items.Clear();
         _inFlight.Clear();
         _loadedStart = null;
         _lastRefresh = null;
-        _snapshot = InboxSnapshot.Empty with { IsRefreshing = true, PendingMoves = _snapshot.PendingMoves };
+        _snapshot = InboxSnapshot.Empty with
+        {
+            IsRefreshing = true, PendingMoves = _snapshot.PendingMoves, ConversationRevision = revision,
+        };
     }
 
     private void ResetConversations()
@@ -258,18 +262,10 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                     continue;
 
                 var resurfaced = thread.Section == InboxSection.Inbox && prior is { Section: not InboxSection.Inbox };
-                // GitHub can omit last_read_at on a completed notification. Keep
-                // the known boundary through repeated refreshes of the same item.
-                var lastRead = thread.LastReadAt;
-                if (prior?.LastReadAt is { } known && (lastRead == null || lastRead < known))
-                    lastRead = known;
-                if (resurfaced && (lastRead == null || lastRead < prior!.LastActivityAt))
-                    lastRead = prior!.LastActivityAt;
                 var next = (thread with
                 {
                     Details = prior?.Details,
                     DetailsUnavailable = sameVersion && prior!.DetailsUnavailable && !retryUnavailable,
-                    LastReadAt = lastRead,
                 }).WithActivitySince(prior);
                 // Warm at most one viewport. The rest is requested by the
                 // virtualized list, a filter, or an actual change to a known item.
@@ -381,6 +377,12 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
+                    // The conversation can contain activity newer than the last
+                    // notification. Acknowledge it through the user's action,
+                    // without including events that arrive during the request.
+                    var readAt = requested.Section == InboxSection.Inbox
+                        ? _clock.GetUtcNow() : requested.LastReadAt ?? requested.LastActivityAt;
+                    if (readAt < requested.LastActivityAt) readAt = requested.LastActivityAt;
                     await account.MoveAsync(requested.Id, destination).ConfigureAwait(false);
                     lock (_gate)
                     {
@@ -389,7 +391,9 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                         {
                             _items[requested.Key] = current with
                             {
-                                Section = destination, LastReadAt = current.LastActivityAt, NewActivity = null,
+                                Section = destination,
+                                LastReadAt = current.LastReadAt > readAt ? current.LastReadAt : readAt,
+                                NewActivity = null,
                             };
                             if (_snapshot.IsRefreshing) _changedDuringRefresh.Add(requested.Key);
                             moved++;

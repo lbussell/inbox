@@ -49,6 +49,9 @@ public sealed class ThreadTests
         var current = Create() with { LastActivityAt = Time.AddMinutes(2), Details = details };
         var returned = current.WithActivitySince(previous);
         Assert.AreEqual("1 new comment", returned.Summary);
+        Assert.IsFalse(returned.IsNewThread);
+        Assert.AreEqual(previous.LastActivityAt, returned.LastReadAt);
+        Assert.IsFalse(current.WithActivitySince(returned).IsNewThread);
         Assert.AreEqual(returned.NewActivity, current.WithActivitySince(returned).NewActivity);
         Assert.IsNull((returned with { Section = InboxSection.Read }).WithActivitySince(returned).NewActivity);
     }
@@ -156,6 +159,135 @@ public sealed class ThreadTests
             filter with { Status = StatusFilter.Merged, Query = "repo#42" }).Single());
         Assert.AreEqual(issue, ThreadSearch.Filter(threads, InboxSection.Inbox,
             new ThreadFilters(Reason: ReasonFilter.Mentioned, Query: "#42")).Single());
+    }
+
+    [TestMethod]
+    public void ProseLinksOnlyTargetGitHubReferences()
+    {
+        const string text = "Fixes (#57472) and other/project#8. Thanks @test-user! Exclude a@b.org, CSS #123abc, @foo/bar and refs/#432.";
+        var links = GitHubReference.Find(text, "org/project").ToList();
+        CollectionAssert.AreEqual(new[] { "#57472", "other/project#8", "@test-user" }, links.Select(l => l.Text).ToArray());
+        Assert.AreEqual("https://github.com/org/project/issues/57472", links[0].Url.AbsoluteUri);
+        Assert.AreEqual("https://github.com/other/project/issues/8", links[1].Url.AbsoluteUri);
+        Assert.AreEqual("https://github.com/test-user", links[2].Url.AbsoluteUri);
+        foreach (var link in links) Assert.AreEqual(link.Text, text.Substring(link.Index, link.Text.Length));
+    }
+
+    [TestMethod]
+    public void NewPrAndAllItsActivitiesStayNewUntilMarkedRead()
+    {
+        var pr = Create(kind: ThreadKind.PullRequest);
+        var details = pr.Details! with
+        {
+            CreatedAt = Time.AddHours(-2),
+            LatestActivity = new ActivitySummary(ActivityKind.Review, Time, "joperezr", "APPROVED"),
+        };
+        pr = (pr with { Details = details }).WithActivitySince(null);
+        ActivityEvent[] events =
+        [
+            new("commit", ActivityKind.Commit, "bot", Time.AddDays(-1), "committed", ""),
+            new("opened", ActivityKind.Opened, "bot", Time.AddHours(-2), "opened", ""),
+            new("review", ActivityKind.Review, "joperezr", Time, "approved", ""),
+        ];
+        Assert.AreEqual("New PR", pr.NewLabel);
+        Assert.AreEqual("joperezr approved", pr.Summary);
+        Assert.IsTrue(pr.IsNewThread);
+        Assert.IsTrue(events.All(pr.IsNewActivity));
+        var revisited = pr.WithActivitySince(pr);
+        Assert.IsTrue(revisited.IsNewThread);
+        Assert.IsTrue(events.All(revisited.IsNewActivity));
+        foreach (var section in new[] { InboxSection.Read, InboxSection.Done })
+        {
+            var read = (pr with { Section = section }).WithActivitySince(pr);
+            Assert.IsFalse(read.IsNewThread);
+            Assert.IsFalse(events.Any(read.IsNewActivity));
+            Assert.IsNull(read.NewActivity);
+        }
+    }
+
+    [TestMethod]
+    public void ReturningThreadsOnlyHighlightEventsAfterTheReadBoundary()
+    {
+        var item = Create() with { LastReadAt = Time, LastActivityAt = Time.AddMinutes(1) };
+        var before = new ActivityEvent("old", ActivityKind.Comment, "a", Time.AddSeconds(-1), "commented", "");
+        var at = before with { Timestamp = Time };
+        var after = before with { Timestamp = Time.AddSeconds(1) };
+        Assert.IsFalse(item.IsNewThread);
+        Assert.IsFalse(item.IsNewActivity(before));
+        Assert.IsFalse(item.IsNewActivity(at));
+        Assert.IsTrue(item.IsNewActivity(after));
+        var updated = item with { Details = item.Details! with { CreatedAt = Time.AddSeconds(1) } };
+        Assert.IsTrue(updated.IsNewThread);
+        Assert.AreEqual("New issue", updated.NewLabel);
+        Assert.IsTrue(updated.IsNewActivity(before));
+    }
+
+    [TestMethod]
+    public void NewIssueNamesTheLatestCommenterWhenTheBatchOnlyIncludesACommentCount()
+    {
+        var issue = Create();
+        var details = issue.Details! with
+        {
+            CommentCount = 3,
+            LatestActivity = new ActivitySummary(ActivityKind.Comment, Time, "reviewer"),
+        };
+        var current = (issue with { Details = details }).WithActivitySince(null);
+        Assert.IsTrue(current.IsNewThread);
+        Assert.AreEqual("reviewer commented", current.Summary);
+    }
+
+    [TestMethod]
+    public void CurrentEventWinsOverOldReviewDecision()
+    {
+        var pr = Create(kind: ThreadKind.PullRequest);
+        var details = pr.Details! with
+        {
+            ReviewDecision = "APPROVED",
+            LatestActivity = new ActivitySummary(ActivityKind.Commit, Time.AddHours(1), "dev"),
+        };
+        var current = (pr with { Details = details, LastReadAt = Time }).WithActivitySince(null);
+        Assert.AreEqual("dev committed", current.Summary);
+        var later = (current with { LastReadAt = Time.AddHours(1) }).WithActivitySince(current);
+        Assert.AreEqual("New activity", later.Summary);
+    }
+
+    [TestMethod]
+    public void SummaryAndTimelineAgreeOnTheActorAndUseActualPermalinks()
+    {
+        using var document = JsonDocument.Parse("""
+            {
+              "id":"pr", "url":"https://github.com/org/project/pull/42", "createdAt":"2026-12-15T02:00:00Z",
+              "state":"OPEN", "reviewDecision":"APPROVED", "timelineItems":{"nodes":[
+                {"__typename":"PullRequestCommit","id":"commit",
+                 "commit":{"committedDate":"2026-12-15T01:00:00Z","abbreviatedOid":"524094c",
+                           "url":"https://github.com/org/project/commit/524094c0123456",
+                           "author":{"user":{"login":"contributor","url":"https://github.com/contributor"}}}},
+                {"__typename":"PullRequestReview","id":"review","state":"APPROVED",
+                 "author":{"login":"reviewer","url":"https://github.com/reviewer"},
+                 "url":"https://github.com/org/project/pull/42#pullrequestreview-7","submittedAt":"2026-12-15T03:00:00Z",
+                 "comments":{"nodes":[{"id":"file","path":"dir/test.cs","createdAt":"2026-12-15T02:59:00Z",
+                     "url":"https://github.com/org/project/pull/42#discussion_r9","author":null}]}}
+              ]}
+            }
+            """);
+        var info = GitHubApi.ReadSubject(document.RootElement, ThreadKind.PullRequest);
+        Assert.AreEqual("reviewer approved", info.LatestActivity?.Label);
+        var pr = Create(kind: ThreadKind.PullRequest) with { Details = info };
+        Assert.AreEqual("reviewer approved", pr.WithActivitySince(null).Summary);
+        Assert.AreEqual("https://github.com/org/project", pr.RepositoryUrl.AbsoluteUri);
+        Assert.AreEqual("https://github.com/org/project/pull/42/checks", pr.ChecksUrl.AbsoluteUri);
+        var page = GitHubApi.ReadTimeline(document.RootElement, true, true);
+        var commit = page.Events[1];
+        var review = page.Events[2];
+        var file = page.Events[3];
+        Assert.AreEqual("524094c", commit.Target);
+        Assert.AreEqual("https://github.com/org/project/commit/524094c0123456", commit.Url?.AbsoluteUri);
+        Assert.AreEqual("https://github.com/contributor", commit.ActorUrl?.AbsoluteUri);
+        Assert.AreEqual("https://github.com/reviewer", review.ActorUrl?.AbsoluteUri);
+        Assert.AreEqual("#pullrequestreview-7", review.Url?.Fragment);
+        Assert.AreEqual("dir/test.cs", file.Target);
+        Assert.AreEqual("#discussion_r9", file.Url?.Fragment);
+        Assert.IsNull(file.ActorUrl);
     }
 
     [TestMethod]

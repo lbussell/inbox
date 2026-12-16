@@ -39,7 +39,15 @@ public sealed class GitHubLiveTests
             var (timeline, subject) = await api.GetTimelineAsync(thread, null, ct);
             Assert.IsNotNull(subject);
             Assert.AreNotEqual(SubjectState.Unknown, subject.State);
-            Assert.IsTrue(timeline.Events.Any(e => e.Kind == ActivityKind.Opened));
+            var opening = timeline.Events.Single(e => e.Kind == ActivityKind.Opened);
+            Assert.IsNotNull(opening.Url);
+            Assert.AreEqual(subject.CreatedAt, opening.Timestamp);
+            foreach (var activity in timeline.Events)
+            {
+                if (activity.Kind is ActivityKind.Commit or ActivityKind.Review or ActivityKind.Comment)
+                    Assert.IsNotNull(activity.Url);
+                if (activity.ActorUrl != null) Assert.AreEqual("github.com", activity.ActorUrl.Host);
+            }
             Console.WriteLine($"{thread.Kind} timeline returned {timeline.Events.Count} entries.");
         }
     }

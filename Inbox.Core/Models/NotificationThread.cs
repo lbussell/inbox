@@ -19,7 +19,9 @@ public sealed record SubjectDetails(
     int CommentCount,
     IReadOnlyList<DateTimeOffset> RecentComments,
     string? ReviewDecision,
-    string? Title = null);
+    string? Title = null,
+    DateTimeOffset? CreatedAt = null,
+    ActivitySummary? LatestActivity = null);
 
 /// <summary>One GitHub issue or PR. Id is the notification thread ID, not the issue number.</summary>
 public sealed record NotificationThread(
@@ -40,6 +42,12 @@ public sealed record NotificationThread(
     public string Reference => $"{Repository} #{Number}";
     public string KindLabel => Kind == ThreadKind.Issue ? "Issue" : "Pull request";
     public Uri Url => new($"https://github.com/{Repository}/{(Kind == ThreadKind.Issue ? "issues" : "pull")}/{Number}");
+    public Uri RepositoryUrl => new($"https://github.com/{Repository}");
+    public Uri ChecksUrl => Kind == ThreadKind.PullRequest ? new Uri($"{Url}/checks") : Url;
+    public bool IsNewThread => Section == InboxSection.Inbox && (LastReadAt == null || Details?.CreatedAt > LastReadAt);
+    public string NewLabel => Kind == ThreadKind.Issue ? "New issue" : "New PR";
+    public bool IsNewActivity(ActivityEvent activity) => Section == InboxSection.Inbox &&
+        (IsNewThread || activity.Timestamp > LastReadAt);
     public bool DetailsUnavailable { get; init; }
     public bool NeedsDetails => Details == null && !DetailsUnavailable;
     public SubjectState State => Details?.State ?? SubjectState.Unknown;
@@ -69,25 +77,36 @@ public sealed record NotificationThread(
 
     public string Summary => NewActivity ?? ReasonLabel;
 
-    // The notification reason describes why the viewer is subscribed. It does not
-    // necessarily describe the event that brought a read or done thread back.
     internal NotificationThread WithActivitySince(NotificationThread? previous)
     {
-        if (Section != InboxSection.Inbox)
-            return this with { NewActivity = null };
+        // Completed notifications can lack last_read_at. Use the same known
+        // read time for the sidebar summary, the thread label and every event.
+        var readAt = LastReadAt ?? previous?.LastReadAt;
+        if (previous?.LastReadAt > readAt) readAt = previous.LastReadAt;
+        if (Section == InboxSection.Inbox && previous is { Section: not InboxSection.Inbox } &&
+            (readAt == null || readAt < previous.LastActivityAt))
+            readAt = previous.LastActivityAt;
+        var current = readAt == LastReadAt ? this : this with { LastReadAt = readAt };
+        var summary = current.DescribeActivity(previous);
+        return current.NewActivity == summary ? current : current with { NewActivity = summary };
+    }
+
+    // The notification reason describes why the viewer is subscribed. It does not
+    // necessarily describe the event that brought a read or done thread back.
+    private string? DescribeActivity(NotificationThread? previous)
+    {
+        if (Section != InboxSection.Inbox) return null;
 
         if (previous is { Section: InboxSection.Inbox } &&
-            previous.LastActivityAt == LastActivityAt && previous.Details == Details)
-            return this with { NewActivity = previous.NewActivity };
+            previous.LastActivityAt == LastActivityAt && previous.LastReadAt == LastReadAt && previous.Details == Details)
+            return previous.NewActivity;
 
         var baseline = LastReadAt;
-        if (previous is { Section: not InboxSection.Inbox } && (baseline == null || baseline < previous.LastActivityAt))
-            baseline = previous.LastActivityAt;
         string? activity = null;
         if (Details is { } details)
         {
             var comments = baseline is null ? 0 : details.RecentComments.Count(t => t > baseline);
-            var lowerBound = comments == details.RecentComments.Count && details.CommentCount > comments;
+            var lowerBound = comments > 0 && comments == details.RecentComments.Count && details.CommentCount > comments;
             if (previous is { Section: not InboxSection.Inbox, Details: { } prior } &&
                 baseline == previous.LastActivityAt &&
                 details.CommentCount - prior.CommentCount >= comments)
@@ -96,21 +115,26 @@ public sealed record NotificationThread(
                 lowerBound = false;
             }
 
+            var recent = details.LatestActivity;
+            if (recent?.Timestamp <= baseline) recent = null;
             activity = details switch
             {
                 { Checks: CheckStatus.Failed } when IsOpen &&
                     (previous?.Details?.Checks != CheckStatus.Failed || comments == 0) => "Checks failed",
+                { Checks: CheckStatus.Passed } when Reason == "ci_activity" => "Checks passed",
+                _ when recent is { Kind: not ActivityKind.Comment, Label: { } label } => label,
                 { State: SubjectState.Merged } when previous is { IsOpen: true } => "Pull request merged",
                 { State: SubjectState.Reopened } when previous is { IsOpen: false } => "Issue reopened",
+                _ when recent?.Actor != null && comments <= 1 && !lowerBound => recent.Label,
                 _ when comments > 0 => $"{comments}{(lowerBound ? "+" : "")} new comment{(comments == 1 && !lowerBound ? "" : "s")}",
                 _ when previous is { Details: not null } && previous.State != State => StateLabel,
-                { ReviewDecision: "CHANGES_REQUESTED" } when IsOpen => "Changes requested",
-                { ReviewDecision: "APPROVED" } when IsOpen => "Approved",
-                { Checks: CheckStatus.Passed } when Reason == "ci_activity" => "Checks passed",
+                { ReviewDecision: "CHANGES_REQUESTED" } when IsOpen && baseline == null => "Changes requested",
+                { ReviewDecision: "APPROVED" } when IsOpen && baseline == null => "Approved",
+                { Author: { } author } when IsNewThread => $"Opened by {author}",
                 _ => null,
             };
         }
 
-        return this with { NewActivity = activity ?? (baseline is not null ? "New activity" : null) };
+        return activity ?? (baseline is not null ? "New activity" : null);
     }
 }

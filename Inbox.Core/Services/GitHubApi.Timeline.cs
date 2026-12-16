@@ -7,8 +7,11 @@ internal sealed partial class GitHubApi
 {
     private const string ReviewComments = """
         pageInfo { hasPreviousPage startCursor }
-        nodes { id author { login } createdAt body path }
+        nodes { id url author { login url } createdAt body path }
         """;
+
+    private static string TimelineTypes(bool isPr) => "ISSUE_COMMENT CLOSED_EVENT REOPENED_EVENT" + (isPr
+        ? " MERGED_EVENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW CONVERT_TO_DRAFT_EVENT READY_FOR_REVIEW_EVENT" : "");
 
     public async Task<(TimelinePage Page, SubjectDetails? Details)> GetTimelineAsync(
         NotificationThread thread, string? before, CancellationToken cancellationToken)
@@ -16,15 +19,13 @@ internal sealed partial class GitHubApi
         var (owner, name) = SplitRepository(thread);
         var isPr = thread.Kind == ThreadKind.PullRequest;
         var field = isPr ? "pullRequest" : "issue";
-        var prEvents = isPr
-            ? "MERGED_EVENT PULL_REQUEST_COMMIT PULL_REQUEST_REVIEW CONVERT_TO_DRAFT_EVENT READY_FOR_REVIEW_EVENT" : "";
         var prFields = isPr ? $$"""
-            ... on MergedEvent { id createdAt actor { login } }
-            ... on ConvertToDraftEvent { id createdAt actor { login } }
-            ... on ReadyForReviewEvent { id createdAt actor { login } }
-            ... on PullRequestCommit { id commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } }
+            ... on MergedEvent { id url createdAt actor { login url } }
+            ... on ConvertToDraftEvent { id url createdAt actor { login url } }
+            ... on ReadyForReviewEvent { id url createdAt actor { login url } }
+            ... on PullRequestCommit { id commit { url abbreviatedOid messageHeadline committedDate author { name user { login url } } } }
             ... on PullRequestReview {
-              id author { login } submittedAt state body
+              id url author { login url } submittedAt state body
               comments(last: 50) { {{ReviewComments}} }
             }
             """ : "";
@@ -33,15 +34,15 @@ internal sealed partial class GitHubApi
             query InboxTimeline {
               repository(owner: "{{owner}}", name: "{{name}}") {
                 subject: {{field}}(number: {{thread.Number}}) {
-                  {{(before == null ? "id createdAt body " + SubjectFields(thread) : "")}}
+                  {{(before == null ? "id url body " + SubjectFields(thread, includeLatest: false) : "")}}
                   timelineItems(last: 50, before: {{cursor}},
-                    itemTypes: [ISSUE_COMMENT CLOSED_EVENT REOPENED_EVENT {{prEvents}}]) {
+                    itemTypes: [{{TimelineTypes(isPr)}}]) {
                     pageInfo { hasPreviousPage startCursor }
                     nodes {
                       __typename
-                      ... on IssueComment { id author { login } createdAt body }
-                      ... on ClosedEvent { id createdAt actor { login } }
-                      ... on ReopenedEvent { id createdAt actor { login } }
+                      ... on IssueComment { id url author { login url } createdAt body }
+                      ... on ClosedEvent { id url createdAt actor { login url } }
+                      ... on ReopenedEvent { id createdAt actor { login url } }
                       {{prFields}}
                     }
                   }
@@ -108,14 +109,21 @@ internal sealed partial class GitHubApi
     private static InvalidOperationException IncompleteConversation() =>
         new("GitHub returned an incomplete conversation. Retry or open the item in your browser.");
 
+    private static Uri? GitHubUrl(JsonElement source) =>
+        Uri.TryCreate(Text(source, "url"), UriKind.Absolute, out var url) &&
+        url is { Scheme: "https", Host: "github.com", IsDefaultPort: true, UserInfo.Length: 0 } ? url : null;
+
     private static void AddReviewComments(JsonElement review, List<ActivityEvent> events)
     {
         foreach (var comment in Nodes(review, "comments"))
         {
             if (Text(comment, "id") is not { } id || Field(comment, "createdAt") is not { ValueKind: JsonValueKind.String } date)
                 continue;
-            events.Add(new ActivityEvent(id, ActivityKind.Comment, Text(Field(comment, "author"), "login") ?? "Ghost",
-                date.GetDateTimeOffset(), $"commented on {Text(comment, "path")}", Text(comment, "body")?.Trim() ?? ""));
+            var author = Field(comment, "author");
+            var path = Text(comment, "path");
+            events.Add(new ActivityEvent(id, ActivityKind.Comment, Text(author, "login") ?? "Ghost",
+                date.GetDateTimeOffset(), path == null ? "commented" : "commented on", Text(comment, "body")?.Trim() ?? "",
+                GitHubUrl(author), GitHubUrl(comment), path));
         }
     }
 
@@ -150,8 +158,8 @@ internal sealed partial class GitHubApi
                     var login = Text(Field(author, "user"), "login") ?? Text(author, "name") ?? "Unknown author";
                     if (Field(commit, "committedDate") is { ValueKind: JsonValueKind.String } committed)
                         events.Add(new ActivityEvent(node.GetProperty("id").GetString()!, ActivityKind.Commit,
-                            login, committed.GetDateTimeOffset(), $"committed {Text(commit, "abbreviatedOid")}",
-                            Text(commit, "messageHeadline") ?? ""));
+                            login, committed.GetDateTimeOffset(), "committed", Text(commit, "messageHeadline") ?? "",
+                            GitHubUrl(Field(author, "user")), GitHubUrl(commit), Text(commit, "abbreviatedOid")));
                     break;
                 case "ClosedEvent":
                     Add(node, ActivityKind.Closed, isPr ? "closed this pull request" : "closed this issue");
@@ -175,10 +183,10 @@ internal sealed partial class GitHubApi
 
         void Add(JsonElement item, ActivityKind kind, string headline, string dateField = "createdAt")
         {
-            var actor = Text(Field(item, "author"), "login") ?? Text(Field(item, "actor"), "login");
+            var actor = Field(item, "author") is { ValueKind: JsonValueKind.Object } author ? author : Field(item, "actor");
             if (Text(item, "id") is { } id && Field(item, dateField) is { ValueKind: JsonValueKind.String } date)
-                events.Add(new ActivityEvent(id, kind, actor ?? "Ghost", date.GetDateTimeOffset(), headline,
-                    Text(item, "body")?.Trim() ?? ""));
+                events.Add(new ActivityEvent(id, kind, Text(actor, "login") ?? "Ghost", date.GetDateTimeOffset(), headline,
+                    Text(item, "body")?.Trim() ?? "", GitHubUrl(actor), GitHubUrl(item)));
         }
     }
 }
