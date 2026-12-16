@@ -18,7 +18,8 @@ public sealed record SubjectDetails(
     CheckStatus Checks,
     int CommentCount,
     IReadOnlyList<DateTimeOffset> RecentComments,
-    string? ReviewDecision);
+    string? ReviewDecision,
+    string? Title = null);
 
 /// <summary>One GitHub issue or PR. Id is the notification thread ID, not the issue number.</summary>
 public sealed record NotificationThread(
@@ -26,7 +27,7 @@ public sealed record NotificationThread(
     string Repository,
     int Number,
     ThreadKind Kind,
-    string Title,
+    string NotificationTitle,
     DateTimeOffset LastActivityAt,
     DateTimeOffset? LastReadAt,
     InboxSection Section,
@@ -34,6 +35,7 @@ public sealed record NotificationThread(
     SubjectDetails? Details = null,
     string? NewActivity = null)
 {
+    public string Title => Details?.Title ?? NotificationTitle;
     public string Key => $"{Repository}#{Number}";
     public string Reference => $"{Repository} #{Number}";
     public string KindLabel => Kind == ThreadKind.Issue ? "Issue" : "Pull request";

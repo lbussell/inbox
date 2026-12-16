@@ -52,7 +52,7 @@ internal sealed partial class GitHubApi
         var state = thread.Kind == ThreadKind.PullRequest
             ? "isDraft reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"
             : "stateReason";
-        return $"state locked author {{ login }} {comments} {state}";
+        return $"title state locked author {{ login }} {comments} {state}";
     }
 
     internal static SubjectDetails ReadSubject(JsonElement subject, ThreadKind kind)
@@ -83,7 +83,7 @@ internal sealed partial class GitHubApi
         var comments = Nodes(subject, "comments").Select(c => c.GetProperty("createdAt").GetDateTimeOffset()).ToArray();
         return new SubjectDetails(state, Text(Field(subject, "author"), "login"), Flag(subject, "locked"),
             checks, Field(Field(subject, "comments"), "totalCount") is { ValueKind: JsonValueKind.Number } count
-                ? count.GetInt32() : comments.Length, comments, Text(subject, "reviewDecision"));
+                ? count.GetInt32() : comments.Length, comments, Text(subject, "reviewDecision"), Text(subject, "title"));
     }
 
     private static (string Owner, string Name) SplitRepository(NotificationThread thread)

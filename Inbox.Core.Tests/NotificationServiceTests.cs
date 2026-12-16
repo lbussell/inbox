@@ -316,7 +316,8 @@ public sealed class NotificationServiceTests
             Assert.Contains("statusCheckRollup", query);
             return Json("""
                 {"data":{"repository":{"subject":{"state":"OPEN","isDraft":true,"id":"p",
-                "createdAt":"2026-12-15T01:00:00Z","body":"Description","author":{"login":"dev"},
+                "createdAt":"2026-12-15T01:00:00Z","title":"Renamed PR","body":"Description","author":{"login":"dev"},
+                "timelineItems":{"nodes":[]},
                 "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}}}}}
                 """);
         });
@@ -327,9 +328,64 @@ public sealed class NotificationServiceTests
         var timeline = await service.GetTimelineAsync(thread, null, Ct);
         Assert.AreEqual("Description", timeline.Events.Single().Body);
         var selected = service.Snapshot.Threads.Single();
+        Assert.AreEqual("Renamed PR", selected.Title);
         Assert.AreEqual(SubjectState.Draft, selected.State);
         Assert.AreEqual("Checks failed", selected.Summary);
         Assert.AreEqual(InboxSection.Inbox, selected.Section);
+    }
+
+    [TestMethod]
+    public async Task ConversationPagesIncludeOlderActivityAndAllInlineReviewComments()
+    {
+        var queries = new List<string>();
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return Done(request) ? Page() : Page(Notice(1, type: "PullRequest"));
+            var query = JsonDocument.Parse(await request.Content!.ReadAsStringAsync()).RootElement.GetProperty("query").GetString()!;
+            queries.Add(query);
+            if (query.Contains("InboxSubjects")) return Details();
+            if (query.Contains("InboxReviewComments"))
+            {
+                Assert.Contains("node(id: \"review\")", query);
+                Assert.Contains("before: \"previous-comment\"", query);
+                return Json("""
+                    {"data":{"node":{"comments":{"nodes":[
+                      {"id":"earlier","createdAt":"2025-05-02T00:00:00Z","body":"Earlier comment","path":"bar.cs"}
+                    ],"pageInfo":{"hasPreviousPage":false}}}}}
+                    """);
+            }
+            if (query.Contains("before: \"previous-event\""))
+                return Json("""
+                    {"data":{"repository":{"subject":{"timelineItems":{"nodes":[
+                      {"__typename":"IssueComment","id":"old","createdAt":"2025-04-02T00:00:00Z","body":"Earlier event"}
+                    ],"pageInfo":{"hasPreviousPage":false}}}}}}
+                    """);
+            Assert.Contains("pullRequest(number: 1)", query);
+            Assert.Contains("title state", query);
+            Assert.Contains("comments(last: 50)", query);
+            return Json("""
+                {"data":{"repository":{"subject":{"id":"pr","createdAt":"2025-01-01T00:00:00Z","title":"Current PR",
+                "body":"Original body","state":"OPEN","timelineItems":{"nodes":[
+                  {"__typename":"PullRequestReview","id":"review","submittedAt":"2025-05-03T00:00:00Z","state":"COMMENTED",
+                   "comments":{"nodes":[{"id":"recent","createdAt":"2025-05-03T00:00:00Z","body":"New comment","path":"foo.cs"}],
+                   "pageInfo":{"hasPreviousPage":true,"startCursor":"previous-comment"}}}
+                ],"pageInfo":{"hasPreviousPage":true,"startCursor":"previous-event"}}}}}}
+                """);
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        var thread = service.Snapshot.Threads.Single();
+        Assert.IsFalse(queries.Any(q => q.Contains("InboxTimeline")));
+        var first = await service.GetTimelineAsync(thread, null, Ct);
+        Assert.AreEqual("Current PR", service.Snapshot.Threads.Single().Title);
+        Assert.AreEqual("Original body", first.Events[0].Body);
+        Assert.AreEqual(2, first.Events.Count(e => e.Kind == ActivityKind.Comment));
+        Assert.AreEqual("previous-event", first.EarlierCursor);
+        var earlier = await service.GetTimelineAsync(thread, first.EarlierCursor, Ct);
+        Assert.AreEqual("Earlier event", earlier.Events.Single().Body);
+        Assert.IsNull(earlier.EarlierCursor);
+        Assert.AreEqual(1, queries.Count(q => q.Contains("InboxReviewComments")));
     }
 
     [TestMethod]
