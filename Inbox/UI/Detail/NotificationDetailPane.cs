@@ -60,10 +60,12 @@ internal sealed class Conversation : Component<NotificationDetailPaneProps>
         var (cursor, setCursor) = UseState<string?>(null);
         var (retry, bumpRetry) = UseReducer(0);
         var prior = UseRef<IReadOnlyList<ActivityEvent>>([]);
+        var cached = UseMemo(() => p.Service.GetCachedConversation(thread), p.Service, thread.Id, thread.LastActivityAt);
         var resource = UseResource(
-            ct => p.Service.GetTimelineAsync(thread, cursor, ct),
+            ct => cursor == null && cached != null
+                ? Task.FromResult(cached) : p.Service.GetTimelineAsync(thread, cursor, ct),
             [p.Service, thread.Id, cursor ?? "", retry]);
-        var page = resource is AsyncValue<TimelinePage>.Data data ? data.Value : null;
+        var page = resource is AsyncValue<TimelinePage>.Data data ? data.Value : cursor == null ? cached : null;
         var events = UseMemo(() =>
         {
             var items = prior.Current.Concat(page?.Events ?? []).DistinctBy(e => e.Id);

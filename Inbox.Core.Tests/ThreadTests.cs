@@ -94,6 +94,21 @@ public sealed class ThreadTests
     }
 
     [TestMethod]
+    public async Task ConversationCacheKeepsRecentlyUsedPagesAndEvictsOldOnes()
+    {
+        using var cache = new ConversationCache();
+        var threads = Enumerable.Range(1, 33).Select(n => Create(n.ToString())).ToArray();
+        var page = new TimelinePage([], null);
+        foreach (var thread in threads.Take(32))
+            await cache.GetOrAdd(thread, null, _ => Task.FromResult(page)).Value;
+        Assert.AreSame(page, cache.Read(threads[0]));
+        await cache.GetOrAdd(threads[^1], null, _ => Task.FromResult(page)).Value;
+        Assert.AreSame(page, cache.Read(threads[0]));
+        Assert.IsNull(cache.Read(threads[1]));
+        Assert.IsNull(cache.Read(threads[0] with { LastActivityAt = Time.AddSeconds(1) }));
+    }
+
+    [TestMethod]
     public void SearchRequestsOnlyDetailsNeededForTheCurrentFilter()
     {
         var issue = Create() with { Details = null };

@@ -544,6 +544,120 @@ public sealed class NotificationServiceTests
         Assert.AreEqual(InboxSection.Inbox, selected.Section);
     }
 
+    private static HttpResponseMessage Timeline(string body)
+    {
+        var subject = new
+        {
+            id = "subject-1", state = "OPEN", createdAt = "2026-12-14T01:00:00Z", body,
+            timelineItems = new { nodes = Array.Empty<object>() },
+        };
+        return Json(JsonSerializer.Serialize(new { data = new { repository = new { subject } } }));
+    }
+
+    [TestMethod]
+    public async Task ReturningToAConversationIsSynchronousUntilItChangesOrIsRefreshed()
+    {
+        var loads = 0;
+        var hour = 12;
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get) return Done(request) ? Page() : Page(
+                Notice(1, hour: hour), Notice(2, id: "22"));
+            if (request.Method == HttpMethod.Patch) return new HttpResponseMessage(HttpStatusCode.ResetContent);
+            var query = await request.Content!.ReadAsStringAsync();
+            return query.Contains("InboxTimeline") ? Timeline($"Load {++loads}") : Details();
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        NotificationThread First() => service.Snapshot.Threads.Single(t => t.Number == 1);
+        var first = First();
+        var second = service.Snapshot.Threads.Single(t => t.Number == 2);
+        Assert.IsNull(service.GetCachedConversation(first));
+        var a = await service.GetTimelineAsync(first, null, Ct);
+        var b = await service.GetTimelineAsync(second, null, Ct);
+        await service.RefreshAsync(true, Ct);
+        Assert.AreSame(a, service.GetCachedConversation(First()));
+        Assert.AreSame(b, service.GetCachedConversation(second));
+        var revisit = service.GetTimelineAsync(First(), null, Ct);
+        Assert.IsTrue(revisit.IsCompletedSuccessfully);
+        Assert.AreSame(a, await revisit);
+        Assert.AreEqual(2, loads);
+        await service.MoveAsync([First()], InboxSection.Read, Ct);
+        Assert.AreSame(a, service.GetCachedConversation(First()));
+        hour++;
+        await service.RefreshAsync(true, Ct);
+        Assert.IsNull(service.GetCachedConversation(First()));
+        Assert.IsNull(service.GetCachedConversation(first));
+        Assert.AreSame(b, service.GetCachedConversation(second));
+        var changed = await service.GetTimelineAsync(First(), null, Ct);
+        Assert.AreEqual("Load 3", changed.Events.Single().Body);
+        await service.RefreshAsync(false, Ct);
+        Assert.IsNull(service.GetCachedConversation(First()));
+        Assert.IsNull(service.GetCachedConversation(second));
+        Assert.AreEqual(1, service.Snapshot.ConversationRevision);
+        await service.GetTimelineAsync(First(), null, Ct);
+        Assert.AreEqual(4, loads);
+    }
+
+    [TestMethod]
+    public async Task RapidReselectionSharesOneRequestAndOnlyCancelsTheOldWait()
+    {
+        var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var loads = 0;
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get) return Done(request) ? Page() : Page(Notice(1));
+            if (!(await request.Content!.ReadAsStringAsync()).Contains("InboxTimeline")) return Details();
+            Interlocked.Increment(ref loads);
+            started.TrySetResult();
+            return await pending.Task;
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        var item = service.Snapshot.Threads.Single();
+        using var abandoned = new CancellationTokenSource();
+        var request = service.GetTimelineAsync(item, null, abandoned.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        abandoned.Cancel();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => request);
+        Assert.IsNull(service.GetCachedConversation(item));
+        var revisit = service.GetTimelineAsync(item, null, Ct);
+        pending.SetResult(Timeline("One result"));
+        var page = await revisit;
+        Assert.AreSame(page, service.GetCachedConversation(item));
+        Assert.AreEqual(1, loads);
+    }
+
+    [TestMethod]
+    public async Task FailedConversationsAreRetriedAndSigningOutClearsPrivatePages()
+    {
+        var signedIn = true;
+        var loads = 0;
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get) return Done(request) ? Page() : Page(Notice(1));
+            if (!(await request.Content!.ReadAsStringAsync()).Contains("InboxTimeline")) return Details();
+            if (++loads == 1) throw new HttpRequestException("offline");
+            return Timeline("Private");
+        });
+        using var service = new GitHubNotificationService(_ => signedIn
+            ? Task.FromResult(Token) : throw new InvalidOperationException("Signed out"), () => transport, new Clock());
+        await service.RefreshAsync(false, Ct);
+        var item = service.Snapshot.Threads.Single();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetTimelineAsync(item, null, Ct));
+        Assert.IsNull(service.GetCachedConversation(item));
+        var loaded = await service.GetTimelineAsync(item, null, Ct);
+        Assert.AreEqual(2, loads);
+        Assert.AreSame(loaded, service.GetCachedConversation(item));
+        signedIn = false;
+        await service.RefreshAsync(true, Ct);
+        Assert.IsNull(service.GetCachedConversation(item));
+        signedIn = true;
+        await service.RefreshAsync(false, Ct);
+        Assert.IsNull(service.GetCachedConversation(item));
+    }
+
     [TestMethod]
     public async Task ConversationPagesIncludeOlderActivityAndAllInlineReviewComments()
     {
@@ -595,7 +709,13 @@ public sealed class NotificationServiceTests
         var earlier = await service.GetTimelineAsync(thread, first.EarlierCursor, Ct);
         Assert.AreEqual("Earlier event", earlier.Events.Single().Body);
         Assert.IsNull(earlier.EarlierCursor);
+        var restored = service.GetCachedConversation(thread);
+        Assert.IsNotNull(restored);
+        Assert.IsNull(restored.EarlierCursor);
+        Assert.HasCount(first.Events.Count + 1, restored.Events);
+        Assert.AreSame(earlier, await service.GetTimelineAsync(thread, first.EarlierCursor, Ct));
         Assert.AreEqual(1, queries.Count(q => q.Contains("InboxReviewComments")));
+        Assert.AreEqual(2, queries.Count(q => q.Contains("InboxTimeline")));
     }
 
     [TestMethod]

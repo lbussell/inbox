@@ -20,6 +20,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     private readonly Dictionary<string, NotificationThread> _items = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _changedDuringRefresh = new(StringComparer.OrdinalIgnoreCase);
     private GitHubApi? _api;
+    private ConversationCache _conversations = new();
     private readonly TimeProvider _clock;
     private readonly HashSet<(string Id, DateTimeOffset Updated)> _inFlight = [];
     private NotificationRange _range;
@@ -149,6 +150,12 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                     PublishItems();
                 }
                 if (!older) _lastRefresh = started;
+                // An explicit refresh can pick up edits that did not generate a notification.
+                if (mode == SyncMode.Refresh && _snapshot.HasLoadedAllPages)
+                {
+                    ResetConversations();
+                    _snapshot = _snapshot with { ConversationRevision = _snapshot.ConversationRevision + 1 };
+                }
                 _snapshot = _snapshot with
                 {
                     HasLoadedAllPages = true,
@@ -182,12 +189,20 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     // API identity, so late results cannot populate a different range.
     private void ResetAccount(GitHubApi? api)
     {
+        ResetConversations();
         _api = api;
         _items.Clear();
         _inFlight.Clear();
         _loadedStart = null;
         _lastRefresh = null;
         _snapshot = InboxSnapshot.Empty with { IsRefreshing = true, PendingMoves = _snapshot.PendingMoves };
+    }
+
+    private void ResetConversations()
+    {
+        var previous = _conversations;
+        _conversations = new ConversationCache();
+        previous.Dispose();
     }
 
     private sealed record Lookup(NotificationThread Thread, NotificationThread? Previous);
@@ -418,17 +433,35 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
         }
     }
 
+    public TimelinePage? GetCachedConversation(NotificationThread thread)
+    {
+        lock (_gate)
+            return IsCurrent(thread) ? _conversations.Read(thread) : null;
+    }
+
+    private bool IsCurrent(NotificationThread thread) =>
+        _items.TryGetValue(thread.Key, out var current) && current.Id == thread.Id &&
+        current.LastActivityAt == thread.LastActivityAt;
+
     public async Task<TimelinePage> GetTimelineAsync(NotificationThread thread, string? before,
         CancellationToken cancellationToken)
     {
-        GitHubApi api;
+        cancellationToken.ThrowIfCancellationRequested();
+        Lazy<Task<TimelinePage>> request;
         lock (_gate)
         {
-            if (_api == null || !_items.TryGetValue(thread.Key, out var current) || current.Id != thread.Id)
+            if (_api is not { } api || !IsCurrent(thread))
                 throw new InvalidOperationException("Refresh to load this conversation.");
-            api = _api;
+            request = _conversations.GetOrAdd(thread, before, ct => LoadTimelineAsync(api, thread, before, ct));
         }
+        // Navigating away cancels this view's wait. A quick return can join
+        // the same in-flight request, even if it hasn't populated the cache yet.
+        return await request.Value.WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
 
+    private async Task<TimelinePage> LoadTimelineAsync(GitHubApi api, NotificationThread thread, string? before,
+        CancellationToken cancellationToken)
+    {
         try
         {
             // A filtered or scrolled-to item can be far back in the queue. Give
@@ -438,6 +471,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
             var changed = false;
             lock (_gate)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (_api != api)
                     throw new InvalidOperationException("Your GitHub account changed. Refresh and try again.");
                 if (details != null && _items.TryGetValue(thread.Key, out var current) &&
@@ -469,6 +503,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
 
     public void Dispose()
     {
+        lock (_gate) _conversations.Dispose();
         _http.Dispose();
         _writes.Dispose();
         _lookups.Dispose();

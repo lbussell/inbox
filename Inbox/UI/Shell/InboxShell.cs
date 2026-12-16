@@ -239,7 +239,7 @@ internal sealed partial class InboxShell : InboxComponent
         var compactCommands = (wide ? width - listWidth : width) < 600 * textScale;
         var detailPane = Component<NotificationDetailPane, NotificationDetailPaneProps>(
             new NotificationDetailPaneProps(detailThread, service, !wide, compactCommands, sortOrder, now, detailRef, actions))
-            .WithKey(detailThread?.Id ?? "empty");
+            .WithKey($"{detailThread?.Id ?? "empty"}-{snapshot.ConversationRevision}");
 
         var workspace = MasterDetailLayout.Build(listPane, detailPane, wide, canGoBack, listWidth);
         var shell = Grid(

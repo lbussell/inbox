@@ -10,7 +10,8 @@ public sealed record InboxSnapshot(
     string? RefreshError = null,
     int PendingMoves = 0,
     int PendingDetails = 0,
-    bool HasEarlier = false)
+    bool HasEarlier = false,
+    long ConversationRevision = 0)
 {
     public static InboxSnapshot Empty { get; } = new([], false, false, TimeSpan.FromMinutes(1));
     public bool CoversRange => HasLoadedAllPages && !HasEarlier;
@@ -27,6 +28,7 @@ public interface INotificationService
     /// <returns>The number moved, excluding stale selections and newly updated threads.</returns>
     Task<int> MoveAsync(IReadOnlyList<NotificationThread> threads, InboxSection destination,
         CancellationToken cancellationToken);
+    TimelinePage? GetCachedConversation(NotificationThread thread);
     Task<TimelinePage> GetTimelineAsync(NotificationThread thread, string? before,
         CancellationToken cancellationToken);
 }
