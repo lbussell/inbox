@@ -6,6 +6,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Run = Microsoft.UI.Xaml.Documents.Run;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
@@ -23,9 +24,18 @@ internal static class DetailHeader
             .IsTextSelectionEnabled(true)
             .AutomationId("DetailThreadTitle");
 
-        var reference = Body(thread.Reference).SemiBold().MaxLines(1)
-            .TextTrimming(TextTrimming.CharacterEllipsis).WithTrimmedToolTip()
-            .VAlign(VerticalAlignment.Center);
+        var reference = Body("").SemiBold().TextWrapping(TextWrapping.Wrap)
+            .VAlign(VerticalAlignment.Center)
+            .AutomationId("DetailReference")
+            .Set(text =>
+            {
+                if (Equals(text.Tag, thread.Url)) return;
+                text.Tag = thread.Url;
+                text.Inlines.Clear();
+                text.Inlines.Add(GitHubLinks.Text(thread.Repository, thread.RepositoryUrl, $"Open {thread.Repository} on GitHub"));
+                text.Inlines.Add(new Run { Text = " " });
+                text.Inlines.Add(GitHubLinks.Text($"#{thread.Number}", thread.Url, $"Open {thread.Reference} on GitHub"));
+            });
 
         var open = Button(Icon(FontIcon(Glyphs.Open, fontSize: 16)), () => ThreadActions.Open(thread, actions.ReportError))
             .SubtleButton().Size(32, 32).Padding(6)
@@ -54,9 +64,12 @@ internal static class DetailHeader
             .AutomationId("BtnDetailMoreActions")
             .AutomationName("More actions").ToolTip("More actions");
 
+        var identity = Grid(columns: [GridSize.Auto, GridSize.Star(1)], rows: [GridSize.Auto],
+            (thread.IsNewThread ? InboxTheme.UnreadLabel(thread.NewLabel).Margin(0, 0, 8, 0) : Empty()).Grid(0, 0),
+            reference.Grid(0, 1));
+        var commands = HStack(4, open, read, done, more).VAlign(VerticalAlignment.Center);
         var meta = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
-            reference.Margin(0, 0, 8, 0).Grid(0, 0),
-            HStack(4, open, read, done, more).VAlign(VerticalAlignment.Center).Grid(0, 1));
+            identity.VAlign(VerticalAlignment.Center).Margin(0, 0, 8, 0).Grid(0, 0), commands.Grid(0, 1));
 
         return VStack(8, meta, title);
     }
@@ -69,15 +82,24 @@ internal static class DetailHeader
             Body(stateLabel).SemiBold().VAlign(VerticalAlignment.Center));
 
         var checks = thread.Details?.Checks;
-        Element checkSummary = checks switch
+        var checkLabel = checks switch
         {
-            CheckStatus.Passed or CheckStatus.Failed =>
-                HStack(5, Octicons.Check(checks == CheckStatus.Failed).VAlign(VerticalAlignment.Center),
-                    InboxTheme.SecondaryCaption(checks == CheckStatus.Failed ? "Checks failed" : "Checks passed")
-                        .VAlign(VerticalAlignment.Center)),
-            CheckStatus.Pending => InboxTheme.SecondaryCaption("Checks pending").VAlign(VerticalAlignment.Center),
-            _ => Empty(),
+            CheckStatus.Passed => "Checks passed",
+            CheckStatus.Failed => "Checks failed",
+            CheckStatus.Pending => "Checks pending",
+            _ => null,
         };
+        var hasIcon = checks is CheckStatus.Passed or CheckStatus.Failed;
+        Element checkSummary = checkLabel == null ? Empty() :
+            Grid(columns: [GridSize.Auto], rows: [GridSize.Auto],
+                HyperlinkButton(checkLabel, thread.ChecksUrl).TextLink()
+                    .Set(link => link.Padding = new Thickness(hasIcon ? 22 : 0, 4, 0, 4))
+                    .AutomationId("DetailChecks")
+                    .AutomationName($"{checkLabel}. Open checks on GitHub")
+                    .ToolTip(thread.ChecksUrl.AbsoluteUri).Grid(0, 0),
+                (hasIcon ? Octicons.Check(checks == CheckStatus.Failed)
+                    .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
+                    .IsHitTestVisible(false) : Empty()).Grid(0, 0));
         var sortLabel = order == ActivitySortOrder.NewestFirst ? "Newest first" : "Oldest first";
         var sort = DropDownButton(sortLabel, MenuItems(
                 RadioMenuItem("Newest first", "TimelineSort", order == ActivitySortOrder.NewestFirst,
@@ -87,7 +109,7 @@ internal static class DetailHeader
             .MinHeight(32).HAlign(HorizontalAlignment.Right).VAlign(VerticalAlignment.Center)
             .AutomationId("BtnTimelineSortOrder").AutomationName($"{sortLabel}, timeline sort order");
 
-        var status = compact && checks is CheckStatus.Failed or CheckStatus.Passed or CheckStatus.Pending
+        var status = compact && checkLabel != null
             ? (Element)VStack(2, state, checkSummary)
             : HStack(16, state, checkSummary);
         return Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],

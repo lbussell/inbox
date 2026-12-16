@@ -2,10 +2,10 @@ using Inbox.Models;
 using Inbox.UI.Shared;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Documents;
+using Run = Microsoft.UI.Xaml.Documents.Run;
+using MenuFlyoutItemBase = Microsoft.UI.Reactor.Core.MenuFlyoutItemBase;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
@@ -152,34 +152,43 @@ internal static class ActivityTimeline
             bottomSegment.Grid(2, 0))
             .Margin(0, 0, 12, 0);
 
-        var actorName = activity.Actor;
-        var headline = activity.Headline;
+        var isNew = thread.IsNewActivity(activity);
         var actorHeadlineBlock = Body("")
             .TextWrapping(TextWrapping.Wrap)
             .Margin(0, 0, 12, 0)
             .Set(tb =>
             {
-                if (tb.Tag is string prev && prev == $"{actorName}\0{headline}")
-                {
-                    return;
-                }
-                tb.Tag = $"{actorName}\0{headline}";
+                if (Equals(tb.Tag, activity)) return;
+                tb.Tag = activity;
                 tb.Inlines.Clear();
-                tb.Inlines.Add(new Run
-                {
-                    Text = actorName,
-                    FontWeight = FontWeights.SemiBold,
-                });
-                tb.Inlines.Add(new Run { Text = $" {headline}" });
+                tb.Inlines.Add(GitHubLinks.Text(activity.Actor, activity.ActorUrl,
+                    $"Open {activity.Actor} on GitHub", strong: true));
+                tb.Inlines.Add(new Run { Text = $" {activity.ActionText}" });
+                if (activity.Target is not { Length: > 0 } target) return;
+                tb.Inlines.Add(new Run { Text = " " });
+                var commit = activity.Kind == ActivityKind.Commit;
+                tb.Inlines.Add(GitHubLinks.Text(target, activity.Url,
+                    commit ? $"Open commit {target} on GitHub" : $"Open discussion on {target} on GitHub", code: true));
             });
 
         var formattedTime = RelativeTime.FormatTimeOfDay(activity.Timestamp);
         var fullDateTime = RelativeTime.FormatFullDateTime(activity.Timestamp);
 
-        var timeBlock = InboxTheme.SecondaryCaption(formattedTime)
-            .VAlign(VerticalAlignment.Top)
-            .Margin(0, 2, 0, 0)
-            .ToolTip(fullDateTime);
+        var time = InboxTheme.SecondaryCaption("").VAlign(VerticalAlignment.Center)
+            .ToolTip(fullDateTime)
+            .Set(text =>
+            {
+                var stamp = (activity.Url, fullDateTime);
+                if (Equals(text.Tag, stamp)) return;
+                text.Tag = stamp;
+                text.Inlines.Clear();
+                text.Inlines.Add(GitHubLinks.Text(formattedTime, activity.Url, $"Open activity from {fullDateTime} on GitHub"));
+            });
+        var newHint = thread.LastReadAt is { } read
+            ? $"New since your last read on {RelativeTime.FormatFullDateTime(read)}"
+            : "This conversation hasn’t been marked as read yet";
+        var timeBlock = (isNew ? (Element)HStack(8, InboxTheme.UnreadLabel("New").ToolTip(newHint), time) : time)
+            .VAlign(VerticalAlignment.Top).Margin(0, 2, 0, 0);
 
         var cardHeader = Grid(
             columns: [GridSize.Star(1), GridSize.Auto],
@@ -187,7 +196,7 @@ internal static class ActivityTimeline
             actorHeadlineBlock.Grid(0, 0),
             timeBlock.Grid(0, 1));
 
-        var bodyText = Component<MarkdownBody, string>(activity.Body);
+        var bodyText = Component<MarkdownBody, (string, string)>((activity.Body, thread.Repository));
 
         var card = Border(string.IsNullOrWhiteSpace(activity.Body) ? cardHeader :
                 VStack(8, cardHeader, bodyText))
@@ -197,12 +206,23 @@ internal static class ActivityTimeline
             .Padding(16, 12)
             .Margin(0, 0, 0, isLastInDay ? 4 : 8);
 
-        var eventContextMenu = MenuItems(
-            MenuItem("Copy message", () =>
-                ThreadActions.CopyText($"{activity.Actor} {activity.Headline}\n{activity.Body}", onError)) with
+        var actions = new List<MenuFlyoutItemBase>();
+        if (activity.Url is { } url)
+        {
+            actions.Add(MenuItem("Open on GitHub", () => ThreadActions.Open(url, onError)) with
             {
-                IconElement = FontIcon(Inbox.UI.Shared.Glyphs.Copy, fontSize: 16),
+                IconElement = FontIcon(Glyphs.Open, fontSize: 16),
             });
+            actions.Add(MenuItem("Copy link", () => ThreadActions.CopyText(url.AbsoluteUri, onError)) with
+            {
+                IconElement = FontIcon(Glyphs.Link, fontSize: 16),
+            });
+        }
+        actions.Add(MenuItem("Copy message", () =>
+            ThreadActions.CopyText($"{activity.Actor} {activity.Headline}\n{activity.Body}", onError)) with
+        {
+            IconElement = FontIcon(Glyphs.Copy, fontSize: 16),
+        });
 
         var rowGrid = Grid(
             columns: [GridSize.Auto, GridSize.Star(1)],
@@ -214,10 +234,10 @@ internal static class ActivityTimeline
             .MaxWidth(ColumnMaxWidth)
             .HAlign(HorizontalAlignment.Stretch)
             .IsTabStop(true)
-            .WithContextFlyout(eventContextMenu)
+            .WithContextFlyout(MenuItems(actions.ToArray()))
             .PositionInSet(positionInSet, sizeOfSet)
             .FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
-            .AutomationName($"{activity.Actor} {activity.Headline}, {fullDateTime}");
+            .AutomationName($"{(isNew ? "New, " : "")}{activity.Actor} {activity.Headline}, {fullDateTime}");
     }
 }

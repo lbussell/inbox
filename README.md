@@ -25,21 +25,24 @@ dotnet publish Inbox -c Release -p:WindowsPackageType=None -o artifacts/publish
 ## Triage
 
 - **Inbox** contains unread issues and pull requests, newest first. Selecting a row previews the conversation without marking it read. Hover over a row and select the checkmark to move it to **Read**.
+- **New PR** or **New issue** means GitHub has no previous read time for this conversation or it was opened after that time. All its activity is marked **New**. On a returning thread, only events after the last read time are marked **New**. The sidebar also shows who acted when available, such as *alex approved*. Previewing another item and coming back leaves these markers intact.
 - **Read** offers **Move all to Done** for the selected dates. **Move matches to Done** respects search and filters. When a group is collapsed, **Move shown to Done** excludes its items. The button waits for the range and any required filter data to finish loading. The app rechecks each item and skips ones with new activity. **Stop** leaves completed moves in place.
 - **Done** contains notifications marked done on GitHub. A new unread notification returns the same issue or pull request to Inbox. A row can show new comments, review decisions, or failed checks. A plus sign on a comment count indicates a lower bound.
 - Right-click a row or press **Shift+F10** to open it on GitHub, copy its number, link, or title, or change its read or done status. Copying the number gives just the digits.
+- In the detail pane, select the repository, issue or PR number, or checks to open the corresponding GitHub page. Names link to profiles, commit IDs to commits, and review file paths to the discussion. Select a timestamp to open the event when GitHub supplies a permalink. Right-click the event to copy its link or message. References such as `#42`, `owner/project#42`, and `@alex` in comment text are also links.
 - Combine repository, type, state, and notification reason filters. Search by title, repository, `#number`, or `@author`.
 
 Read and Done actions update [GitHub notifications](https://docs.github.com/en/rest/activity/notifications) and sync across clients. Only issue and pull request notifications are listed. The app fetches changes at GitHub’s polling interval, at least a minute apart. **F5** refreshes the dates already loaded. **Ctrl+F** focuses search and **F6** cycles between panes.
 
 ## Dates and loading
 
-The sidebar opens to **Last 30 days**, including today. Dates use the notification’s last update in local time. The calendar menu also offers **Today**, **Yesterday**, **Last 7 days**, **Last 90 days**, and **Custom dates**. Both endpoints of a custom range are included.
+The sidebar opens to **Last 30 days**, including today. Dates use the notification’s last update in local time. **Filters → Date updated** also offers **Today**, **Yesterday**, **Last 7 days**, **Last 90 days**, and **Custom dates**. Both endpoints of a custom range are included.
 
 - **Today**, **Yesterday**, **Earlier this week**, **Earlier this month**, and **Older** start expanded. Select a heading to collapse or expand it. Empty groups are skipped. The week starts on your system’s first day of the week.
-- The app requests the newest group first and loads the next group as you scroll. **Older** stays inside the chosen dates. **54 loaded** means 54 items in the groups reached so far. Counts can grow when GitHub returns a more recently updated thread on an older page. Each thread is listed once.
+- The app requests the newest group first and loads the next group as you scroll. **Older** stays inside the chosen dates. Group counts can grow when GitHub returns a more recently updated thread on an older page. Each thread is listed once.
 - Search, filters, the repository picker, and the Read section fetch the remaining notification summaries for the selected dates. Clearing filters or returning to Inbox starts at the newest group and reuses the summaries already fetched. The app looks up issue and PR details for visible rows and a few nearby ones. A state filter or `@author` search also looks up the details of potential matches.
 - The detail pane requests the issue or PR directly from GitHub. It includes the opening post, current state, and up to 50 recent timeline entries per page, including comments, reviews, commits, and state changes. Inline review comments are paged separately. **Load earlier activity** reaches further back in the conversation, even before the sidebar’s date range.
+- The app keeps up to 32 recently opened conversation pages in memory. Selecting an unchanged item again reuses its pages or joins a request already in progress. Switching between the last two loaded timelines in the same section also keeps your scroll position. New notification activity triggers a fresh lookup for that conversation. **F5**, changing dates or accounts, and closing the app clear the cache.
 
 [GitHub’s retention policy](https://docs.github.com/en/subscriptions-and-notifications/concepts/about-notifications#notification-retention-policy) keeps unsaved notifications for three months and saved ones indefinitely. The date picker can only return notifications GitHub still has.
 
@@ -59,7 +62,7 @@ dotnet test Inbox.Core.Tests --filter "TestCategory=Live"
 Remove-Item Env:INBOX_LIVE_TESTS
 ```
 
-To measure the service with the active account, run the read-only timing test. It prints elapsed times, row counts, and request counts for startup and the rest of the 30-day range.
+To measure the service with the active account, run the read-only timing test. It reports elapsed times, row counts, and request counts for startup, the rest of the 30-day range, and revisiting two cached conversations. These timings exclude WinUI rendering.
 
 ```powershell
 $env:INBOX_MEASURE = "1"

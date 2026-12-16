@@ -24,11 +24,13 @@ internal static class ThreadActions
         }
     }
 
-    public static async void Open(NotificationThread thread, Action<string?> onError)
+    public static void Open(NotificationThread thread, Action<string?> onError) => Open(thread.Url, onError);
+
+    public static async void Open(Uri url, Action<string?> onError)
     {
         try
         {
-            if (await Launcher.LaunchUriAsync(thread.Url)) return;
+            if (await Launcher.LaunchUriAsync(url)) return;
         }
         catch (Exception) { }
         onError("Couldn’t open the browser. Copy the link and open it manually.");

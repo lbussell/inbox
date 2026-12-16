@@ -56,6 +56,12 @@ internal static class InboxTheme
 
     public static TextBlockElement SecondaryCaption(string text) => Caption(text).Foreground(Theme.SecondaryText);
 
+    public static Element UnreadLabel(string text) =>
+        Grid(columns: [GridSize.Auto], rows: [GridSize.Auto],
+            Border(Empty()).Background(Theme.Accent).Opacity(0.12).CornerRadius(4).Grid(0, 0),
+            Caption(text).SemiBold().Foreground(Theme.AccentText).Margin(6, 1).Grid(0, 0))
+            .VAlign(VerticalAlignment.Center);
+
     public static Element Glyph(string glyph, double size, ThemeRef foreground) =>
         TextBlock(glyph).FontSize(size).FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets")
             .Foreground(foreground).AccessibilityView(AccessibilityView.Raw);

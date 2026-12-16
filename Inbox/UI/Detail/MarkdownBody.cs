@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using Inbox.Models;
 using Markdig;
 using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
@@ -17,7 +18,7 @@ using Inline = Microsoft.UI.Xaml.Documents.Inline;
 namespace Inbox.UI.Detail;
 
 /// <summary>Render GitHub text as native, selectable WinUI content without executing HTML or fetching images.</summary>
-internal sealed class MarkdownBody : Component<string>
+internal sealed class MarkdownBody : Component<(string Text, string Repository)>
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UseAutoLinks().UseTaskLists().UsePipeTables().Build();
@@ -28,9 +29,9 @@ internal sealed class MarkdownBody : Component<string>
     private static readonly Regex Tags = new("<[^>]*>", RegexOptions.NonBacktracking);
 
     public override Element Render() =>
-        UseMemo(() => Blocks(Markdown.Parse(Props, Pipeline)), Props);
+        UseMemo(() => Blocks(Markdown.Parse(Props.Text, Pipeline)), Props);
 
-    private static Element Blocks(ContainerBlock container, bool isHeader = false)
+    private Element Blocks(ContainerBlock container, bool isHeader = false)
     {
         var elements = new List<Element>();
         var groups = new Stack<(List<Element> Parent, string Title, bool Expanded)>();
@@ -67,7 +68,7 @@ internal sealed class MarkdownBody : Component<string>
                             if (ReferenceEquals(text.Tag, inlines)) return;
                             text.Tag = inlines;
                             text.Inlines.Clear();
-                            Append(text.Inlines, inlines);
+                            Append(text.Inlines, inlines, Props.Repository);
                         });
                     if (block is HeadingBlock h)
                         paragraph = paragraph.SemiBold().FontSize(h.Level <= 2 ? 18 : 16);
@@ -108,7 +109,7 @@ internal sealed class MarkdownBody : Component<string>
 
     private static string PlainText(string html) => WebUtility.HtmlDecode(Tags.Replace(html, "")).Trim();
 
-    private static Element BuildTable(Table table)
+    private Element BuildTable(Table table)
     {
         var cells = new List<Element>();
         var columns = table.ColumnDefinitions.Count;
@@ -144,10 +145,25 @@ internal sealed class MarkdownBody : Component<string>
             .Background(Theme.SubtleFill).CornerRadius(4).Padding(12, 10);
     }
 
-    private static void Append(InlineCollection target, ContainerInline content)
+    private static void Append(InlineCollection target, ContainerInline content, string? repository = null)
     {
         foreach (var node in content)
         {
+            // Link labels and code spans have their own semantics. Only scan
+            // plain text, including text inside bold and italic spans.
+            if (repository != null && node is LiteralInline plain)
+            {
+                var text = plain.Content.ToString();
+                var pos = 0;
+                foreach (var reference in GitHubReference.Find(text, repository))
+                {
+                    if (reference.Index > pos) target.Add(new Run { Text = text[pos..reference.Index] });
+                    target.Add(GitHubLinks.Text(reference.Text, reference.Url, $"Open {reference.Text} on GitHub"));
+                    pos = reference.Index + reference.Text.Length;
+                }
+                if (pos < text.Length) target.Add(new Run { Text = text[pos..] });
+                continue;
+            }
             Inline? inline = node switch
             {
                 LiteralInline literal => new Run { Text = literal.Content.ToString() },
@@ -156,11 +172,11 @@ internal sealed class MarkdownBody : Component<string>
                 LineBreakInline => new LineBreak(),
                 HtmlInline html when html.Tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) => new LineBreak(),
                 TaskList task => new Run { Text = task.Checked ? "☑ " : "☐ " },
-                EmphasisInline emphasis => SpanWithChildren(emphasis.DelimiterCount > 1 ? new Bold() : new Italic(), emphasis),
+                EmphasisInline emphasis => SpanWithChildren(emphasis.DelimiterCount > 1 ? new Bold() : new Italic(), emphasis, repository),
                 AutolinkInline link => Link(link.Url, null),
                 LinkInline { IsImage: true } image => new Run { Text = image.FirstChild?.ToString() ?? "Image" },
                 LinkInline link => Link(link.Url, link),
-                ContainerInline children => SpanWithChildren(new Span(), children),
+                ContainerInline children => SpanWithChildren(new Span(), children, repository),
                 _ => null,
             };
             if (inline != null) target.Add(inline);
@@ -178,9 +194,9 @@ internal sealed class MarkdownBody : Component<string>
         return span;
     }
 
-    private static Span SpanWithChildren(Span span, ContainerInline children)
+    private static Span SpanWithChildren(Span span, ContainerInline children, string? repository)
     {
-        Append(span.Inlines, children);
+        Append(span.Inlines, children, repository);
         return span;
     }
 }

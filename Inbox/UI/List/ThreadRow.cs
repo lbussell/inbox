@@ -70,10 +70,14 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
 
         var summary = Caption(thread.Summary)
             .Foreground(thread.NewActivity == "Checks failed" ? InboxTheme.Closed :
-                thread.NewActivity != null ? Theme.AccentText : Theme.SecondaryText)
+                thread.NewActivity != null && !thread.IsNewThread ? Theme.AccentText : Theme.SecondaryText)
             .TextTrimming(TextTrimming.CharacterEllipsis)
             .MaxLines(1)
-            .Margin(0, 4, 0, 0);
+            .WithTrimmedToolTip()
+            .VAlign(VerticalAlignment.Center);
+        var activity = Grid(columns: [GridSize.Auto, GridSize.Star(1)], rows: [GridSize.Auto],
+            (thread.IsNewThread ? InboxTheme.UnreadLabel(thread.NewLabel).Margin(0, 0, 6, 0) : Empty()).Grid(0, 0),
+            summary.Grid(0, 1)).Margin(0, 4, 0, 0);
 
         var content = Grid(
             columns: [GridSize.Px(26), GridSize.Star(1)],
@@ -84,7 +88,7 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
                 .Grid(0, 0),
             metadata.Grid(0, 1),
             title.Grid(1, 1),
-            summary.Grid(2, 1));
+            activity.Grid(2, 1));
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
@@ -108,7 +112,8 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
     }
 
     private static string AccessibleName(NotificationThread thread, DateTimeOffset now) =>
-        $"{thread.KindLabel}, {thread.StateLabel}, {(thread.Details?.IsLocked == true ? "locked, " : "")}" +
+        $"{(thread.IsNewThread ? "New " : "")}{thread.KindLabel}, {thread.StateLabel}, " +
+        $"{(thread.Details?.IsLocked == true ? "locked, " : "")}" +
         $"{thread.Reference}, {thread.Title}, " +
         $"{thread.Summary}, {RelativeTime.FormatAccessible(thread.LastActivityAt, now)}";
 }
