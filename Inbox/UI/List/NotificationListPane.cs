@@ -79,14 +79,23 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             tabs.VAlign(VerticalAlignment.Center).Grid(0, 0),
             refresh.VAlign(VerticalAlignment.Center).Grid(0, 1));
 
+        void ClearFilters()
+        {
+            p.Actions.SetFilters(ThreadFilters.Empty);
+            if (snapshot.PendingMoves == 0 && p.Range != default) ApplyRange(default);
+        }
+        var dates = DateRangePicker.Menu(p.Range, snapshot.PendingMoves == 0, ApplyRange, () => setEditing(true));
         var filters = ThreadFilterBar.Build(repositories, p.Filters, p.TextScale, p.Actions.SetFilters,
-            p.Actions.LoadRepositories);
-        var range = DateRangePicker.Build(p.Range, p.Now, snapshot.PendingMoves == 0, ApplyRange, () => setEditing(true));
-        var controls = VStack(6, header, filters, BuildStatus(p, range),
-                editing ? Component<CustomDates, CustomDatesProps>(
-                    new CustomDatesProps(p.Range, DateOnly.FromDateTime(p.Now.LocalDateTime), ApplyRange, () => setEditing(false)))
-                    : Empty())
-            .Padding(16, 6, 16, 6);
+            p.Actions.LoadRepositories, p.Range, dates, ClearFilters);
+        var toolbar = new List<Element> { header, filters };
+        if (editing && snapshot.PendingMoves == 0)
+            toolbar.Add(Component<CustomDates, CustomDatesProps>(
+                new CustomDatesProps(p.Range, DateOnly.FromDateTime(p.Now.LocalDateTime), ApplyRange, () => setEditing(false))));
+        if (p.Section == InboxSection.Read || snapshot.PendingMoves > 1)
+            toolbar.Add(BulkAction(p));
+        else if (p.CheckingMatches && p.List.Rows.Count > 0)
+            toolbar.Add(InboxTheme.SecondaryCaption("Checking matches…"));
+        var controls = VStack(6, toolbar.ToArray()).Padding(16, 6, 16, 10);
 
         var message = p.ActionError ?? snapshot.RefreshError;
         Element banner = message == null ? Empty() :
@@ -107,51 +116,29 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             BuildListArea(p).Grid(3, 0));
     }
 
-    private static Element BuildStatus(NotificationListPaneProps p, Element range)
+    private static Element BulkAction(NotificationListPaneProps p)
     {
         var snapshot = p.Snapshot;
-        var count = p.List.Visible.Count;
-        var loading = snapshot.IsRefreshing && (!snapshot.HasLoadedAllPages || snapshot.HasEarlier);
-        var label = loading ? $"Loading · {count:N0} so far" :
-            p.CheckingMatches ? "Checking matches…" :
-            snapshot.HasEarlier || p.List.HasMoreGroups ? $"{p.List.Total:N0} loaded" : InboxSelectors.CountLabel(p.List.Total);
-        Element action = Empty();
         if (snapshot.PendingMoves > 1)
-        {
-            label = $"Moving to Done · {snapshot.PendingMoves:N0} left";
-            action = Button("Stop", p.Actions.CancelMoves).SubtleButton()
-                .AutomationName("Stop moving notifications to Done");
-        }
-        else if (p.Section == InboxSection.Read)
-        {
-            var filtered = p.Filters.IsActive;
-            var title = p.List.Visible.Count != p.List.Total ? "Move shown to Done" :
-                filtered ? "Move matches to Done" : "Move all to Done";
-            action = Button(
-                    HStack(6, Icon(FontIcon(Glyphs.Done, fontSize: 14)), TextBlock(title)),
-                    p.Actions.MoveAllToDone)
-                .SubtleButton()
-                .MinHeight(32)
-                .Padding(8, 4)
-                .IsEnabled(count > 0 && snapshot.CoversRange && !snapshot.IsRefreshing && snapshot.RefreshError == null &&
-                    snapshot.PendingMoves == 0 && !p.CheckingMatches)
-                .AutomationId("BtnMoveAllToDone")
-                .AutomationName(title)
-                .ToolTip(loading ? "Waiting for all notifications to load" :
-                    p.CheckingMatches ? "Waiting for GitHub states and authors to finish loading" :
-                    $"Move {InboxSelectors.CountLabel(count)} from {p.Range.Label} to Done on GitHub");
-        }
+            return HStack(8,
+                InboxTheme.SecondaryCaption($"Moving to Done · {snapshot.PendingMoves:N0} left").VAlign(VerticalAlignment.Center),
+                Button("Stop", p.Actions.CancelMoves).SubtleButton().AutomationName("Stop moving notifications to Done"))
+                .HAlign(HorizontalAlignment.Right);
 
-        var status = InboxTheme.SecondaryCaption(label).VAlign(VerticalAlignment.Center)
-            .TextTrimming(TextTrimming.CharacterEllipsis).MaxLines(1).WithTrimmedToolTip()
-            .AutomationId("NotificationCount");
-        var showAction = p.Section == InboxSection.Read || snapshot.PendingMoves > 1;
-        var right = showAction ? action : status;
-        Element line = (p.TextScale > 1.25 || p.Range.Period == Period.Custom) && showAction
-            ? VStack(4, range, right)
-            : Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
-                range.Grid(0, 0), right.VAlign(VerticalAlignment.Center).Grid(0, 1));
-        return showAction && (loading || p.CheckingMatches || snapshot.PendingMoves > 1) ? VStack(4, line, status) : line;
+        var count = p.List.Visible.Count;
+        var title = count != p.List.Total ? "Move shown to Done" :
+            p.Filters.IsActive ? "Move matches to Done" : "Move all to Done";
+        var waiting = !snapshot.CoversRange || snapshot.IsRefreshing;
+        return Button(HStack(6, Icon(FontIcon(Glyphs.Done, fontSize: 14)), TextBlock(title)), p.Actions.MoveAllToDone)
+            .SubtleButton().MinHeight(32).Padding(8, 4)
+            .HAlign(HorizontalAlignment.Right)
+            .IsEnabled(count > 0 && !waiting && snapshot.RefreshError == null &&
+                snapshot.PendingMoves == 0 && !p.CheckingMatches)
+            .AutomationId("BtnMoveAllToDone")
+            .AutomationName(title)
+            .ToolTip(waiting ? "Waiting for all notifications to load" :
+                p.CheckingMatches ? "Waiting for GitHub states and authors to finish loading" :
+                $"Move {InboxSelectors.CountLabel(count)} from {p.Range.Label} to Done on GitHub");
     }
 
     private static Element BuildListArea(NotificationListPaneProps p)

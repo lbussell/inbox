@@ -14,7 +14,7 @@ internal static class ThreadFilterBar
         "Review requested", "Participating"];
 
     public static Element Build(string[] repositories, ThreadFilters filters, double scale, Action<ThreadFilters> change,
-        Action includeEarlier)
+        Action includeEarlier, NotificationRange range, MenuFlyoutItemBase dates, Action clear)
     {
         var selected = Array.FindIndex(repositories,
             name => name.Equals(filters.Repository, StringComparison.OrdinalIgnoreCase));
@@ -44,25 +44,27 @@ internal static class ThreadFilterBar
             MenuSeparator(),
             MenuSubItem("State", statusItems),
             MenuSubItem("Reason", reasonItems),
+            dates,
             MenuSeparator(),
-            MenuItem("Clear filters", () => change(ThreadFilters.Empty)));
+            MenuItem("Clear filters", clear));
 
         var labels = new List<string>();
         if (filters.Kind != null) labels.Add(filters.Kind == ThreadKind.Issue ? "Issues" : "Pull requests");
         if (filters.Status != StatusFilter.Any) labels.Add(StatusNames[(int)filters.Status]);
         if (filters.Reason != ReasonFilter.Any) labels.Add(ReasonNames[(int)filters.Reason]);
         var summary = string.Join(" · ", labels);
+        var active = labels.Count + (range == default ? 0 : 1);
 
         var filter = Button(HStack(6,
                 Icon(FontIcon(Glyphs.Filter, fontSize: 14)),
-                scale <= 1.3 ? TextBlock(labels.Count == 0 ? "Filters" : $"Filters ({labels.Count})") : Empty()),
+                scale <= 1.3 ? TextBlock(active == 0 ? "Filters" : $"Filters ({active})") : Empty()),
                 onClick: null)
             .WithFlyout(menu)
             .Margin(8, 0, 0, 0)
             .MinWidth(36)
             .MinHeight(32)
-            .AutomationName("Filter by type, state, and reason")
-            .ToolTip("Filter by type, state, and reason")
+            .AutomationName($"Filter by type, state, reason, or date updated. {range.Label}")
+            .ToolTip($"Filter by type, state, reason, or date updated · {range.Label}")
             .AutomationId("BtnFilters");
 
         var bar = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],

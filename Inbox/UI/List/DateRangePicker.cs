@@ -9,27 +9,18 @@ namespace Inbox.UI.List;
 
 internal static class DateRangePicker
 {
-    public static Element Build(NotificationRange range, DateTimeOffset now, bool enabled,
+    public static MenuFlyoutItemBase Menu(NotificationRange range, bool enabled,
         Action<NotificationRange> apply, Action edit)
     {
+        if (!enabled) return MenuItem("Date updated") with { IsEnabled = false };
         var options = new[] { Period.Today, Period.Yesterday, Period.Last7Days, Period.Last30Days, Period.Last90Days };
         var items = options.Select(period => new NotificationRange(period))
             .Select(item => (MenuFlyoutItemBase)RadioMenuItem(item.Label, "DateRange", range == item, () => apply(item)))
             .Append(MenuSeparator())
-            .Append(MenuItem("Custom dates…", edit))
+            .Append(RadioMenuItem(range.Period == Period.Custom ? $"Custom dates ({range.Label})…" : "Custom dates…",
+                "DateRange", range.Period == Period.Custom, edit))
             .ToArray();
-        var (from, through) = range.Dates(DateOnly.FromDateTime(now.LocalDateTime));
-        var label = Caption(range.Label).SemiBold().MaxLines(1).TextTrimming(TextTrimming.CharacterEllipsis);
-        return Button(HStack(6,
-                Icon(FontIcon(Glyphs.Calendar, fontSize: 14)), label,
-                Icon(FontIcon(Glyphs.ChevronDown, fontSize: 10))), onClick: null)
-            .WithFlyout(MenuItems(items))
-            .IsEnabled(enabled)
-            .SubtleButton().Padding(6, 4).Margin(-6, 0, 0, 0)
-            .HAlign(HorizontalAlignment.Left).MinHeight(30)
-            .ToolTip($"Updated {from:d} – {through:d}")
-            .AutomationId("BtnDateRange")
-            .AutomationName($"Filter by last update, {range.Label}");
+        return MenuSubItem("Date updated", items) with { IconElement = FontIcon(Glyphs.Calendar, fontSize: 16) };
     }
 }
 
