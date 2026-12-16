@@ -29,7 +29,7 @@ internal sealed partial class GitHubApi
     public bool UsesToken(string token) => _client.Credentials.Password == token;
 
     public async Task<NotificationPage> GetPageAsync(
-        bool done, int page, DateTimeOffset? since, CancellationToken cancellationToken)
+        bool done, int page, NotificationBounds bounds, CancellationToken cancellationToken)
     {
         var parameters = new Dictionary<string, string>
         {
@@ -37,9 +37,10 @@ internal sealed partial class GitHubApi
             ["is_done"] = done ? "true" : "false",
             ["per_page"] = "50",
             ["page"] = page.ToString(CultureInfo.InvariantCulture),
+            // GitHub's "since" is exclusive, with second precision. Include midnight.
+            ["since"] = bounds.Start.AddSeconds(-1).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+            ["before"] = bounds.End.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
         };
-        if (since.HasValue)
-            parameters["since"] = since.Value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
 
         var response = await _client.Connection.Get<Notification[]>(
             new Uri("notifications", UriKind.Relative), parameters, Accept, cancellationToken).ConfigureAwait(false);
@@ -49,7 +50,10 @@ internal sealed partial class GitHubApi
             ? TimeSpan.FromSeconds(Math.Max(60, seconds)) : TimeSpan.FromMinutes(1);
         // GitHub can return fewer than per_page even when there are more results.
         var hasNext = response.HttpResponse.ApiInfo.Links.ContainsKey("next");
-        var threads = response.Body.Select(n => Parse(n, done)).OfType<NotificationThread>().ToArray();
+        // GitHub sometimes returns an updated_at later than "before" on older
+        // pages. The service checks against the user's full selected interval.
+        var threads = response.Body.Select(n => Parse(n, done)).OfType<NotificationThread>()
+            .Where(t => t.LastActivityAt >= bounds.Start).ToArray();
         return new NotificationPage(threads, hasNext, interval);
     }
 

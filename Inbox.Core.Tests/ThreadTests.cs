@@ -94,6 +94,37 @@ public sealed class ThreadTests
     }
 
     [TestMethod]
+    public void SearchRequestsOnlyDetailsNeededForTheCurrentFilter()
+    {
+        var issue = Create() with { Details = null };
+        var pull = Create("p", kind: ThreadKind.PullRequest) with { Details = null };
+        var other = pull with { Id = "elsewhere", Repository = "another/repo" };
+        var done = pull with { Id = "old", Section = InboxSection.Done };
+        NotificationThread[] threads = [issue, pull, other, done];
+        foreach (var text in new[] { "", " ", "  @ " })
+        {
+            var empty = new ThreadFilters(Query: text);
+            Assert.IsFalse(empty.IsActive);
+            Assert.IsFalse(empty.NeedsDetails);
+            Assert.HasCount(3, ThreadSearch.Filter(threads, InboxSection.Inbox, empty));
+        }
+        foreach (var text in new[] { "pagination", "org/project", "#42" })
+        {
+            var search = new ThreadFilters(Query: text);
+            Assert.IsTrue(search.IsActive);
+            Assert.IsEmpty(search.DetailCandidates(threads, InboxSection.Inbox));
+        }
+        var author = new ThreadFilters(Repository: "org/project", Query: "  @ada ");
+        Assert.HasCount(2, author.DetailCandidates(threads, InboxSection.Inbox));
+        foreach (var state in new[] { StatusFilter.Merged, StatusFilter.Draft, StatusFilter.ChecksFailed })
+        {
+            var filter = author with { Status = state };
+            Assert.AreEqual(pull, filter.DetailCandidates(threads, InboxSection.Inbox).Single());
+            Assert.IsEmpty((filter with { Kind = ThreadKind.Issue }).DetailCandidates(threads, InboxSection.Inbox));
+        }
+    }
+
+    [TestMethod]
     public void CombinesFiltersWithoutLeakingAcrossSections()
     {
         var draft = Create("d", "other/repo", ThreadKind.PullRequest, SubjectState.Draft);

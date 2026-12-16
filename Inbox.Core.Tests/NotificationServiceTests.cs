@@ -15,6 +15,13 @@ public sealed class NotificationServiceTests
     private const string Token = "test-only";
     private static readonly CancellationToken Ct = CancellationToken.None;
 
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow() => Now;
+        public override TimeZoneInfo LocalTimeZone => TimeZoneInfo.Utc;
+    }
+
     // Exercise the actual Octokit pipeline, including HTTP verbs and auth headers.
     // No tests in this class contact GitHub or invoke the GitHub CLI.
     private sealed class Transport(Func<HttpRequestMessage, Task<HttpResponseMessage>> reply) : HttpMessageHandler
@@ -36,11 +43,11 @@ public sealed class NotificationServiceTests
         new(status) { Content = new StringContent(content, Encoding.UTF8, "application/json") };
 
     private static object Notice(int number, bool unread = true, string id = ThreadId,
-        string type = "Issue", string repository = "example/project", int hour = 12) =>
+        string type = "Issue", string repository = "example/project", int hour = 12, string? updated = null) =>
         new
         {
             id, repository = new { full_name = repository }, unread, reason = "mention",
-            updated_at = $"2026-12-15T{hour}:00:00Z", last_read_at = "2026-12-14T10:00:00Z",
+            updated_at = updated ?? $"2026-12-15T{hour}:00:00Z", last_read_at = "2026-12-14T10:00:00Z",
             subject = new { type, title = $"Item {number}", url = $"https://api.github.com/repos/{repository}/issues/{number}" },
         };
 
@@ -53,8 +60,205 @@ public sealed class NotificationServiceTests
             ? """{"data":{"r0":{"s1":{"state":"OPEN","comments":{"totalCount":2,"nodes":[{"createdAt":"2026-12-14T01:00:00Z"},{"createdAt":"2026-12-15T12:30:00Z"}]}}}}}"""
             : """{"data":{"r0":{"s1":{"state":"OPEN","comments":{"totalCount":1,"nodes":[]}},"s2":{"state":"CLOSED","stateReason":"NOT_PLANNED"},"s3":{"state":"OPEN"}}}}""");
 
-    private static GitHubNotificationService Service(Transport transport) =>
-        new(_ => Task.FromResult(Token), () => transport);
+    private static GitHubNotificationService Service(Transport transport, Clock? clock = null) =>
+        new(_ => Task.FromResult(Token), () => transport, clock ?? new Clock());
+
+    [TestMethod]
+    public async Task DateWindowIsSentToBothFeedsAndBoundsAreEnforcedLocally()
+    {
+        var transport = new Transport(request =>
+        {
+            if (request.Method == HttpMethod.Post) return Task.FromResult(Details());
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            Assert.Contains("since=2026-12-14T23:59:59Z", query);
+            Assert.Contains("before=2026-12-16T00:00:00Z", query);
+            return Task.FromResult(Done(request) ? Page() : Page(
+                Notice(1, updated: "2026-12-15T00:00:00Z"),
+                Notice(2, id: "2", updated: "2026-12-14T23:59:59Z"),
+                Notice(3, id: "3", updated: "2026-12-16T00:00:00Z")));
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        Assert.IsNull(service.Snapshot.RefreshError);
+        Assert.AreEqual(1, service.Snapshot.Threads.Single().Number);
+        Assert.AreEqual(2, transport.Requests.Count(r => r.Method == HttpMethod.Get));
+    }
+
+    [TestMethod]
+    public async Task LateResponsesFromTheOldRangeCannotOverwriteANewerSelection()
+    {
+        var oldPage = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new Transport(request =>
+        {
+            if (request.Method == HttpMethod.Post) return Task.FromResult(Details());
+            if (Done(request)) return Task.FromResult(Page());
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            return query.Contains("since=2026-12-14") ? Task.FromResult(Page(Notice(1))) : oldPage.Task;
+        });
+        using var service = Service(transport);
+        var slow = service.RefreshAsync(false, Ct, new NotificationRange(Period.Yesterday));
+        await service.RefreshAsync(false, Ct, new NotificationRange(Period.Today));
+        Assert.AreEqual(1, service.Snapshot.Threads.Single().Number);
+        oldPage.SetResult(Page(Notice(2, id: "2")));
+        await slow;
+        Assert.AreEqual(1, service.Snapshot.Threads.Single().Number);
+        Assert.IsFalse(service.Snapshot.IsRefreshing);
+    }
+
+    [TestMethod]
+    public async Task InitialStatusWorkIsBoundedAndRepeatedVisibleRowsUseOneLookup()
+    {
+        var items = Enumerable.Range(1, 50).Select(n => Notice(n, id: n.ToString())).ToArray();
+        var calls = new List<string>();
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get) return Done(request) ? Page() : Page(items);
+            var query = await request.Content!.ReadAsStringAsync();
+            calls.Add(query);
+            return calls.Count == 1 ? Details() : Json("""{"data":{"r0":{"s35":{"state":"CLOSED"}}}}""");
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        Assert.HasCount(50, service.Snapshot.Threads);
+        Assert.HasCount(1, calls);
+        Assert.Contains("s12:", calls[0]);
+        Assert.DoesNotContain("s13:", calls[0]);
+        var target = service.Snapshot.Threads.Single(t => t.Number == 35);
+        Assert.AreEqual("Loading state…", target.StateLabel);
+        await service.EnsureDetailsAsync([target, target], Ct);
+        await service.EnsureDetailsAsync([target], Ct);
+        Assert.HasCount(2, calls);
+        Assert.Contains("s35:", calls[1]);
+        Assert.DoesNotContain("s34:", calls[1]);
+        Assert.AreEqual(SubjectState.Completed, service.Snapshot.Threads.Single(t => t.Id == target.Id).State);
+        Assert.AreEqual(0, service.Snapshot.PendingDetails);
+    }
+
+    [TestMethod]
+    public async Task CancellingAFilterDoesNotLoseOrBlacklistAnUnresolvedRow()
+    {
+        var items = Enumerable.Range(1, 13).Select(n => Notice(n, id: n.ToString())).ToArray();
+        var lookup = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var transport = new Transport(request =>
+        {
+            if (request.Method == HttpMethod.Get) return Task.FromResult(Done(request) ? Page() : Page(items));
+            switch (++attempts)
+            {
+                case 1: return Task.FromResult(Details());
+                case 2:
+                    started.SetResult();
+                    return lookup.Task;
+                default: return Task.FromResult(Json("""{"data":{"r0":{"s13":{"state":"OPEN"}}}}"""));
+            }
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        var target = service.Snapshot.Threads.Single(t => t.Number == 13);
+        using var cancel = new CancellationTokenSource();
+        var details = service.EnsureDetailsAsync([target], cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        cancel.Cancel();
+        lookup.SetResult(Json("""{"data":{"r0":null}}"""));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => details);
+        Assert.AreEqual(0, service.Snapshot.PendingDetails);
+        Assert.IsTrue(service.Snapshot.Threads.Single(t => t.Number == 13).NeedsDetails);
+        await service.EnsureDetailsAsync([target], Ct);
+        Assert.AreEqual(SubjectState.Open, service.Snapshot.Threads.Single(t => t.Number == 13).State);
+        Assert.IsNull(service.Snapshot.RefreshError);
+    }
+
+    [TestMethod]
+    public async Task TodayRollsAtMidnightAndAHistoricalViewDoesNotPollTheWholePeriod()
+    {
+        var clock = new Clock();
+        var transport = new Transport(request => Task.FromResult(request.Method == HttpMethod.Post
+            ? Details() : Done(request) ? Page() : Page(Notice(1))));
+        using var service = Service(transport, clock);
+        var today = new NotificationRange(Period.Today);
+        await service.RefreshAsync(false, Ct, today);
+        Assert.HasCount(1, service.Snapshot.Threads);
+        clock.Now = clock.Now.AddDays(1);
+        await service.RefreshAsync(true, Ct, today);
+        Assert.IsEmpty(service.Snapshot.Threads);
+        var yesterday = new NotificationRange(Period.Yesterday);
+        await service.RefreshAsync(false, Ct, yesterday);
+        Assert.HasCount(1, service.Snapshot.Threads);
+        var before = transport.Requests.Count;
+        await service.RefreshAsync(true, Ct, yesterday);
+        Assert.HasCount(before, transport.Requests);
+    }
+
+    [TestMethod]
+    public async Task OlderDatesAreLazyDisjointAndSearchCanFinishTheRangeWithoutRefetchingToday()
+    {
+        var transport = new Transport(request => Task.FromResult(request.Method == HttpMethod.Post
+            ? Details() : Done(request) ? Page() : Page(
+                Notice(1),
+                Notice(2, id: "2", updated: "2026-12-14T10:00:00Z"),
+                Notice(3, id: "3", updated: "2026-11-16T00:00:00Z"),
+                Notice(4, id: "4", updated: "2026-11-15T23:59:59Z"))));
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        Assert.AreEqual(1, service.Snapshot.Threads.Single().Number);
+        Assert.IsTrue(service.Snapshot.HasEarlier);
+        Assert.IsFalse(service.Snapshot.CoversRange);
+
+        await service.LoadEarlierAsync(false, Ct);
+        Assert.HasCount(2, service.Snapshot.Threads);
+        Assert.IsTrue(service.Snapshot.HasEarlier);
+        await service.LoadEarlierAsync(true, Ct);
+        Assert.IsTrue(service.Snapshot.CoversRange);
+        Assert.HasCount(3, service.Snapshot.Threads);
+        await service.LoadEarlierAsync(false, Ct);
+        var queries = transport.Requests.Where(r => r.Method == HttpMethod.Get && r.Uri.Query.Contains("is_done=false"))
+            .Select(r => Uri.UnescapeDataString(r.Uri.Query)).ToArray();
+        Assert.HasCount(3, queries);
+        Assert.Contains("since=2026-12-14T23:59:59Z", queries[0]);
+        Assert.Contains("before=2026-12-15T00:00:00Z", queries[1]);
+        Assert.Contains("since=2026-12-13T23:59:59Z", queries[1]);
+        Assert.Contains("before=2026-12-14T00:00:00Z", queries[2]);
+        Assert.Contains("since=2026-11-15T23:59:59Z", queries[2]);
+        Assert.AreEqual(1, transport.Requests.Count(r => r.Method == HttpMethod.Post));
+        await service.RefreshAsync(false, Ct);
+        Assert.HasCount(3, service.Snapshot.Threads);
+        Assert.IsTrue(service.Snapshot.CoversRange);
+    }
+
+    [TestMethod]
+    public async Task OlderPagesCanCarryRecentUpdatesWithoutLosingOrDuplicatingThreads()
+    {
+        var transport = new Transport(request =>
+        {
+            if (request.Method == HttpMethod.Post) return Task.FromResult(Details());
+            if (Done(request)) return Task.FromResult(Page());
+            var query = Uri.UnescapeDataString(request.RequestUri!.Query);
+            if (query.Contains("since=2026-12-14")) return Task.FromResult(Page(Notice(1)));
+            return Task.FromResult(Page(
+                Notice(1),
+                Notice(2, id: "2", updated: "2026-12-15T03:12:00Z"),
+                Notice(3, id: "3", updated: "2026-12-14T23:00:00Z"),
+                Notice(4, id: "4", updated: "2026-12-16T00:00:00Z")));
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        Assert.HasCount(1, service.Snapshot.Threads);
+        await service.LoadEarlierAsync(false, Ct);
+        var split = service.Snapshot.Threads;
+        CollectionAssert.AreEquivalent(new[] { 1, 2, 3 }, split.Select(t => t.Number).ToArray());
+        var sorted = ThreadSearch.Filter(split, InboxSection.Inbox, ThreadFilters.Empty);
+        var groups = ThreadGroup.ByDate(sorted, new DateOnly(2026, 12, 15), DayOfWeek.Monday, TimeZoneInfo.Utc);
+        Assert.HasCount(2, groups.Single(g => g.Group == DateGroup.Today).Threads);
+        Assert.AreEqual(3, groups.Single(g => g.Group == DateGroup.Yesterday).Threads.Single().Number);
+
+        await service.RefreshAsync(false, Ct);
+        CollectionAssert.AreEquivalent(split.Select(t => t.Key).ToArray(),
+            service.Snapshot.Threads.Select(t => t.Key).ToArray());
+        await service.RefreshAsync(false, Ct, new NotificationRange(Period.Yesterday));
+        Assert.AreEqual(3, service.Snapshot.Threads.Single().Number);
+        Assert.IsNull(service.Snapshot.RefreshError);
+    }
 
     [TestMethod]
     public async Task PaginatesBothSectionsAndIgnoresUnsupportedOrDuplicateSubjects()
@@ -77,6 +281,7 @@ public sealed class NotificationServiceTests
         using var service = Service(transport);
         await service.RefreshAsync(false, Ct);
 
+        await service.EnsureDetailsAsync(service.Snapshot.Threads, Ct);
         var snapshot = service.Snapshot;
         Assert.IsNull(snapshot.RefreshError);
         Assert.IsTrue(snapshot.HasLoadedAllPages);
@@ -236,7 +441,7 @@ public sealed class NotificationServiceTests
         }));
         var signedIn = true;
         using var service = new GitHubNotificationService(_ => signedIn
-            ? Task.FromResult(Token) : throw new InvalidOperationException("Sign in with gh auth login."), () => transport);
+            ? Task.FromResult(Token) : throw new InvalidOperationException("Sign in with gh auth login."), () => transport, new Clock());
         await service.RefreshAsync(false, Ct);
         var prior = service.Snapshot.Threads;
         Assert.HasCount(1, prior);
@@ -325,9 +530,14 @@ public sealed class NotificationServiceTests
         await service.RefreshAsync(false, Ct);
         var thread = service.Snapshot.Threads.Single();
         Assert.IsNull(thread.Details);
+        Assert.AreEqual("State unavailable", thread.StateLabel);
+        Assert.IsFalse(thread.NeedsDetails);
+        await service.EnsureDetailsAsync([thread], Ct);
+        Assert.AreEqual(1, transport.Requests.Count(r => r.Method == HttpMethod.Post));
         var timeline = await service.GetTimelineAsync(thread, null, Ct);
         Assert.AreEqual("Description", timeline.Events.Single().Body);
         var selected = service.Snapshot.Threads.Single();
+        Assert.IsFalse(selected.DetailsUnavailable);
         Assert.AreEqual("Renamed PR", selected.Title);
         Assert.AreEqual(SubjectState.Draft, selected.State);
         Assert.AreEqual("Checks failed", selected.Summary);

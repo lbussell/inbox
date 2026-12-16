@@ -21,8 +21,9 @@ public sealed class GitHubLiveTests
         var ct = timeout.Token;
         using var http = new HttpClientAdapter(() => new GitHubNotificationService.VersionHandler());
         var api = new GitHubApi(await GitHubCli.GetTokenAsync(ct), http);
-        var page = await api.GetPageAsync(false, 1, null, ct);
-        var done = await api.GetPageAsync(true, 1, null, ct);
+        var bounds = new NotificationRange().Resolve(TimeProvider.System);
+        var page = await api.GetPageAsync(false, 1, bounds, ct);
+        var done = await api.GetPageAsync(true, 1, bounds, ct);
         Assert.IsTrue(page.Threads.All(t => t.Section != InboxSection.Done));
         Assert.IsTrue(done.Threads.All(t => t.Section == InboxSection.Done));
         var threads = page.Threads.Count > 0 ? page.Threads : done.Threads;

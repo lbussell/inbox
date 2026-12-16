@@ -1,3 +1,4 @@
+using System.Globalization;
 using Inbox.Models;
 using Octokit;
 using Octokit.Internal;
@@ -19,13 +20,21 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     private readonly Dictionary<string, NotificationThread> _items = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _changedDuringRefresh = new(StringComparer.OrdinalIgnoreCase);
     private GitHubApi? _api;
+    private readonly TimeProvider _clock;
+    private readonly HashSet<(string Id, DateTimeOffset Updated)> _inFlight = [];
+    private NotificationRange _range;
+    private NotificationBounds _bounds;
+    private DateTimeOffset? _loadedStart;
+    private long _refreshId;
     private DateTimeOffset? _lastRefresh;
     private volatile InboxSnapshot _snapshot = InboxSnapshot.Empty;
 
     public GitHubNotificationService() : this(GitHubCli.GetTokenAsync, () => new VersionHandler()) { }
 
-    internal GitHubNotificationService(Func<CancellationToken, Task<string>> getToken, Func<HttpMessageHandler> handler)
+    internal GitHubNotificationService(Func<CancellationToken, Task<string>> getToken, Func<HttpMessageHandler> handler,
+        TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         _getToken = getToken;
         _http = new HttpClientAdapter(handler);
     }
@@ -33,11 +42,34 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     public InboxSnapshot Snapshot => _snapshot;
     public event Action? Changed;
 
-    public async Task RefreshAsync(bool incremental, CancellationToken cancellationToken)
+    public Task RefreshAsync(bool incremental, CancellationToken cancellationToken, NotificationRange range = default) =>
+        SyncAsync(incremental ? SyncMode.Poll : SyncMode.Refresh, range, cancellationToken);
+
+    public Task LoadEarlierAsync(bool allRemaining, CancellationToken cancellationToken) =>
+        SyncAsync(allRemaining ? SyncMode.AllEarlier : SyncMode.NextGroup, null, cancellationToken);
+
+    private enum SyncMode { Refresh, Poll, NextGroup, AllEarlier }
+
+    private async Task SyncAsync(SyncMode mode, NotificationRange? requested, CancellationToken cancellationToken)
     {
+        var incremental = mode == SyncMode.Poll;
+        var older = mode is SyncMode.NextGroup or SyncMode.AllEarlier;
+        NotificationBounds bounds;
+        long refresh;
         lock (_gate)
         {
-            if (_snapshot.IsRefreshing || (!incremental && _snapshot.PendingMoves > 0)) return;
+            if (older && !_snapshot.HasEarlier) return;
+            var range = requested ?? _range;
+            bounds = range.Resolve(_clock);
+            var switching = _range != range || _bounds != bounds;
+            if (!switching && (_snapshot.IsRefreshing || (mode == SyncMode.Refresh && _snapshot.PendingMoves > 0))) return;
+            if (switching)
+            {
+                _range = range;
+                _bounds = bounds;
+                ResetAccount(null);
+            }
+            refresh = ++_refreshId;
             _changedDuringRefresh.Clear();
             _snapshot = _snapshot with { IsRefreshing = true, RefreshError = null };
         }
@@ -49,78 +81,144 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
         {
             var token = await _getToken(cancellationToken).ConfigureAwait(false);
             authenticated = true;
-            if (_api?.UsesToken(token) != true)
+            var started = _clock.GetUtcNow();
+            GitHubApi api;
+            bool reconcile;
+            lock (_gate)
             {
-                ResetAccount(new GitHubApi(token, _http));
-                Changed?.Invoke();
+                if (refresh != _refreshId) return;
+                if (_api?.UsesToken(token) != true)
+                    ResetAccount(new GitHubApi(token, _http));
+                api = _api!;
+                var firstDay = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+                if (_loadedStart == null)
+                {
+                    older = false;
+                    bounds = bounds.LatestGroup(_clock, firstDay);
+                }
+                else if (older)
+                {
+                    bounds = bounds with { End = _loadedStart.Value };
+                    if (mode == SyncMode.NextGroup) bounds = bounds.LatestGroup(_clock, firstDay);
+                }
+                else
+                {
+                    bounds = bounds with { Start = _loadedStart.Value };
+                }
+                reconcile = !incremental || _lastRefresh == null;
+                if (!reconcile && _lastRefresh is { } last)
+                {
+                    // Keep checking the CLI identity, but don't repeatedly
+                    // download a historical range that has already been loaded.
+                    if (last >= bounds.End) return;
+                    var overlap = last.AddMinutes(-1);
+                    if (overlap > bounds.Start) bounds = bounds with { Start = overlap };
+                }
             }
+            Changed?.Invoke();
 
-            var since = incremental ? _lastRefresh?.AddMinutes(-1) : null;
-            var started = DateTimeOffset.UtcNow;
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var pollInterval = TimeSpan.FromMinutes(1);
-            // Alternate feeds so a long Inbox doesn't hold up the first Done page.
+            // Only index titles in the requested interval. Keep interleaving
+            // the two feeds so Done is accessible while the main list fills.
             var feeds = new Queue<(bool Done, int Page)>([(false, 1), (true, 1)]);
             while (feeds.TryDequeue(out var feed))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = await _api!.GetPageAsync(feed.Done, feed.Page, since, cancellationToken).ConfigureAwait(false);
+                var page = await api.GetPageAsync(feed.Done, feed.Page, bounds, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (refresh != Volatile.Read(ref _refreshId)) return;
                 if (page.PollInterval > pollInterval) pollInterval = page.PollInterval;
                 if (page.HasNextPage) feeds.Enqueue((feed.Done, feed.Page + 1));
 
-                var pending = MergePage(_api, page.Threads, seen, refreshStates: !incremental && feed.Page == 1);
+                var pending = MergePage(api, page.Threads, seen, retryUnavailable: mode == SyncMode.Refresh,
+                    warmFirstRows: reconcile && !older && !feed.Done && feed.Page == 1);
                 if (pending.Count > 0)
-                    lookups.Add(ResolveDetailsAsync(_api, pending, cancellationToken, priority: incremental));
+                    lookups.Add(ResolveDetailsAsync(api, pending, cancellationToken, priority: incremental));
             }
 
             lock (_gate)
             {
-                if (since == null)
+                if (refresh != _refreshId) return;
+                if (reconcile)
                 {
-                    foreach (var key in _items.Keys.Where(k => !seen.Contains(k) && !_changedDuringRefresh.Contains(k)).ToArray())
+                    foreach (var key in _items.Keys.Where(k => bounds.Contains(_items[k].LastActivityAt) &&
+                        !seen.Contains(k) && !_changedDuringRefresh.Contains(k)).ToArray())
                         _items.Remove(key);
+                    _loadedStart = bounds.Start;
                     PublishItems();
                 }
-                _lastRefresh = started;
+                if (!older) _lastRefresh = started;
                 _snapshot = _snapshot with
                 {
                     HasLoadedAllPages = true,
+                    HasEarlier = _loadedStart > _bounds.Start,
                     PollInterval = pollInterval,
                 };
             }
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
         {
-            if (!authenticated || error is AuthorizationException) ResetAccount(null);
             lock (_gate)
+            {
+                if (refresh != _refreshId) return;
+                if (!authenticated || error is AuthorizationException) ResetAccount(null);
                 _snapshot = _snapshot with { RefreshError = GitHubApi.Translate(error).Message };
+            }
         }
         finally
         {
             lock (_gate)
-                _snapshot = _snapshot with { IsRefreshing = false };
+            {
+                if (refresh == _refreshId)
+                    _snapshot = _snapshot with { IsRefreshing = false };
+            }
             Changed?.Invoke();
-            // Membership is authoritative now. Polling and triage can continue
-            // while the slower, serialized GraphQL lookups finish in the background.
             await Task.WhenAll(lookups).ConfigureAwait(false);
         }
     }
 
+    // Called only under _gate. Changing the period also invalidates the old
+    // API identity, so late results cannot populate a different range.
     private void ResetAccount(GitHubApi? api)
     {
-        lock (_gate)
-        {
-            _api = api;
-            _items.Clear();
-            _lastRefresh = null;
-            _snapshot = InboxSnapshot.Empty with { IsRefreshing = true, PendingMoves = _snapshot.PendingMoves };
-        }
+        _api = api;
+        _items.Clear();
+        _inFlight.Clear();
+        _loadedStart = null;
+        _lastRefresh = null;
+        _snapshot = InboxSnapshot.Empty with { IsRefreshing = true, PendingMoves = _snapshot.PendingMoves };
     }
 
     private sealed record Lookup(NotificationThread Thread, NotificationThread? Previous);
 
+    public async Task EnsureDetailsAsync(IReadOnlyList<NotificationThread> threads, CancellationToken cancellationToken)
+    {
+        if (threads.Count == 0) return;
+        var pending = new List<Lookup>();
+        GitHubApi api;
+        lock (_gate)
+        {
+            if (_api == null) return;
+            api = _api;
+            foreach (var thread in threads)
+            {
+                var version = (thread.Id, thread.LastActivityAt);
+                if (_items.TryGetValue(thread.Key, out var current) && current.Id == thread.Id &&
+                    current.LastActivityAt == thread.LastActivityAt && current.NeedsDetails && _inFlight.Add(version))
+                    pending.Add(new Lookup(current, null));
+            }
+            if (pending.Count == 0) return;
+            _snapshot = _snapshot with { PendingDetails = _inFlight.Count };
+        }
+        Changed?.Invoke();
+        // The viewport takes priority over a broad state or author filter.
+        await Task.WhenAll(pending.Chunk(50).Select(chunk =>
+            ResolveDetailsAsync(api, chunk, cancellationToken, priority: pending.Count <= 50))).ConfigureAwait(false);
+    }
+
     private List<Lookup> MergePage(GitHubApi api, IReadOnlyList<NotificationThread> threads,
-        HashSet<string> seen, bool refreshStates = false)
+        HashSet<string> seen, bool retryUnavailable = false, bool warmFirstRows = false)
     {
         var pending = new List<Lookup>();
         var changed = false;
@@ -130,6 +228,14 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
             foreach (var thread in threads)
             {
                 _items.TryGetValue(thread.Key, out var prior);
+                if (!_bounds.Contains(thread.LastActivityAt))
+                {
+                    // A recheck before a bulk action can discover activity
+                    // that moved a thread out of the historical interval.
+                    if (prior != null && prior.LastActivityAt < thread.LastActivityAt)
+                        changed |= _items.Remove(thread.Key);
+                    continue;
+                }
                 var duplicate = !seen.Add(thread.Key);
                 var sameVersion = prior?.LastActivityAt == thread.LastActivityAt;
                 if (prior?.LastActivityAt > thread.LastActivityAt ||
@@ -147,62 +253,74 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                 var next = (thread with
                 {
                     Details = prior?.Details,
+                    DetailsUnavailable = sameVersion && prior!.DetailsUnavailable && !retryUnavailable,
                     LastReadAt = lastRead,
                 }).WithActivitySince(prior);
-                if (!sameVersion || resurfaced || refreshStates || (next.Details == null && _snapshot.PendingDetails == 0))
+                // Warm at most one viewport. The rest is requested by the
+                // virtualized list, a filter, or an actual change to a known item.
+                if (((warmFirstRows && pending.Count < 12) || resurfaced || (!sameVersion && prior?.Details != null)) &&
+                    _inFlight.Add((next.Id, next.LastActivityAt)))
                     pending.Add(new Lookup(next, prior));
                 if (next == prior) continue;
                 _items[thread.Key] = next;
                 changed = true;
             }
-            _snapshot = _snapshot with { PendingDetails = _snapshot.PendingDetails + pending.Count };
+            _snapshot = _snapshot with { PendingDetails = _inFlight.Count };
             if (changed) PublishItems();
         }
         if (changed || pending.Count > 0) Changed?.Invoke();
         return pending;
     }
 
-    private async Task ResolveDetailsAsync(GitHubApi api, List<Lookup> pending, CancellationToken ct, bool priority)
+    private async Task ResolveDetailsAsync(GitHubApi api, IReadOnlyList<Lookup> pending, CancellationToken ct, bool priority)
     {
-        // A poll with fresh activity should not queue behind an account's entire backfill.
+        // Keep viewport and poll requests responsive during a broad filter.
         var gate = priority ? _recentLookups : _lookups;
+        IReadOnlyDictionary<string, SubjectDetails>? subjects = null;
+        string? error = null;
         try
         {
             await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 if (api != _api) return;
-                var subjects = await api.GetSubjectsAsync(pending.Select(p => p.Thread).ToArray(), ct).ConfigureAwait(false);
-                lock (_gate)
-                {
-                    if (api != _api) return;
-                    foreach (var (thread, prior) in pending)
-                    {
-                        // A lookup may finish after this thread was moved or received new activity.
-                        if (subjects.TryGetValue(thread.Id, out var details) &&
-                            _items.TryGetValue(thread.Key, out var current) &&
-                            current.Id == thread.Id && current.LastActivityAt == thread.LastActivityAt)
-                            _items[thread.Key] = (current with { Details = details }).WithActivitySince(prior);
-                    }
-                    PublishItems();
-                }
+                subjects = await api.GetSubjectsAsync(pending.Select(p => p.Thread).ToArray(), ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
             }
             finally { gate.Release(); }
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
-            lock (_gate)
-            {
-                if (api == _api)
-                    _snapshot = _snapshot with { RefreshError = GitHubApi.Translate(e).Message };
-            }
+            error = GitHubApi.Translate(e).Message;
         }
         finally
         {
             lock (_gate)
             {
                 if (api == _api)
-                    _snapshot = _snapshot with { PendingDetails = _snapshot.PendingDetails - pending.Count };
+                {
+                    var changed = false;
+                    foreach (var (thread, prior) in pending)
+                    {
+                        _inFlight.Remove((thread.Id, thread.LastActivityAt));
+                        // A lookup may finish after its filter was cleared or its thread changed.
+                        if (ct.IsCancellationRequested || !_items.TryGetValue(thread.Key, out var current) ||
+                            current.Id != thread.Id || current.LastActivityAt != thread.LastActivityAt) continue;
+                        if (subjects != null && subjects.TryGetValue(thread.Id, out var details))
+                            _items[thread.Key] = (current with { Details = details, DetailsUnavailable = false })
+                                .WithActivitySince(prior);
+                        else if (current.Details == null)
+                            _items[thread.Key] = current with { DetailsUnavailable = true };
+                        else continue;
+                        changed = true;
+                    }
+                    if (changed) PublishItems();
+                    _snapshot = _snapshot with
+                    {
+                        PendingDetails = _inFlight.Count,
+                        RefreshError = error ?? _snapshot.RefreshError,
+                    };
+                }
             }
             Changed?.Invoke();
         }
@@ -326,7 +444,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                     current.Id == thread.Id && current.LastActivityAt == thread.LastActivityAt &&
                     current.Details != details)
                 {
-                    _items[thread.Key] = (current with { Details = details }).WithActivitySince(current);
+                    _items[thread.Key] = (current with { Details = details, DetailsUnavailable = false }).WithActivitySince(current);
                     PublishItems();
                     changed = true;
                 }

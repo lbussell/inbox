@@ -11,6 +11,24 @@ public sealed record ThreadFilters(
     string Query = "")
 {
     public static readonly ThreadFilters Empty = new();
+    // Pause at the author prefix without fetching or matching an entire month.
+    internal string SearchText => Query.Trim() switch { "@" => "", var query => query };
+    public bool IsActive => Repository != null || Kind != null || Status != StatusFilter.Any ||
+        Reason != ReasonFilter.Any || SearchText.Length != 0;
+    private bool ByAuthor => SearchText.StartsWith('@');
+    public bool NeedsDetails => Status != StatusFilter.Any || ByAuthor;
+    public IReadOnlyList<NotificationThread> DetailCandidates(IReadOnlyList<NotificationThread> threads, InboxSection section)
+    {
+        if (!NeedsDetails) return [];
+        var prOnly = Status is StatusFilter.Draft or StatusFilter.Merged or StatusFilter.ChecksFailed;
+        if (prOnly && Kind == ThreadKind.Issue) return [];
+        return ThreadSearch.Filter(threads, section, this with
+        {
+            Kind = prOnly ? ThreadKind.PullRequest : Kind,
+            Status = StatusFilter.Any,
+            Query = ByAuthor ? "" : Query,
+        });
+    }
 }
 
 public static class ThreadSearch
@@ -18,7 +36,7 @@ public static class ThreadSearch
     public static IReadOnlyList<NotificationThread> Filter(
         IReadOnlyList<NotificationThread> threads, InboxSection section, ThreadFilters filters)
     {
-        var query = filters.Query.Trim();
+        var query = filters.SearchText;
         return threads.Where(t => t.Section == section &&
                 (filters.Repository == null || t.Repository.Equals(filters.Repository, StringComparison.OrdinalIgnoreCase)) &&
                 (filters.Kind == null || t.Kind == filters.Kind) &&
@@ -52,10 +70,12 @@ public static class ThreadSearch
     private static bool MatchesText(NotificationThread thread, string query)
     {
         const StringComparison comparison = StringComparison.OrdinalIgnoreCase;
+        // Opening a title search should never require resolving a month's worth
+        // of authors. The @ prefix explicitly requests GitHub author metadata.
+        if (query.StartsWith('@'))
+            return query.Length > 1 && thread.Details?.Author?.Contains(query[1..], comparison) == true;
         return thread.Title.Contains(query, comparison) ||
             thread.Key.Contains(query, comparison) ||
-            thread.Reference.Contains(query, comparison) ||
-            thread.Details?.Author?.Contains(query.TrimStart('@'), comparison) == true ||
-            thread.Summary.Contains(query, comparison);
+            thread.Reference.Contains(query, comparison);
     }
 }

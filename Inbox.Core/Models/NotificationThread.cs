@@ -40,13 +40,15 @@ public sealed record NotificationThread(
     public string Reference => $"{Repository} #{Number}";
     public string KindLabel => Kind == ThreadKind.Issue ? "Issue" : "Pull request";
     public Uri Url => new($"https://github.com/{Repository}/{(Kind == ThreadKind.Issue ? "issues" : "pull")}/{Number}");
+    public bool DetailsUnavailable { get; init; }
+    public bool NeedsDetails => Details == null && !DetailsUnavailable;
     public SubjectState State => Details?.State ?? SubjectState.Unknown;
     public bool IsOpen => State is SubjectState.Open or SubjectState.Reopened or SubjectState.Draft;
     public string StateLabel => State switch
     {
         SubjectState.NotPlanned => "Closed as not planned",
         SubjectState.Duplicate => "Closed as duplicate",
-        SubjectState.Unknown => "State unavailable",
+        SubjectState.Unknown => NeedsDetails ? "Loading state…" : "State unavailable",
         _ => State.ToString(),
     };
 
