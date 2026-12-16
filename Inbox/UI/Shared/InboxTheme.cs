@@ -11,6 +11,7 @@ namespace Inbox.UI.Shared;
 
 internal static class InboxTheme
 {
+    public const string Monospace = "Cascadia Mono, Consolas";
     public static CornerRadius ControlCornerRadius => ThemeResource.CornerRadius("ControlCornerRadius");
     public static CornerRadius OverlayCornerRadius => ThemeResource.CornerRadius("OverlayCornerRadius");
 
@@ -18,30 +19,22 @@ internal static class InboxTheme
     public static ThemeRef Merged => Theme.Ref("GitHubMergedBrush");
     public static ThemeRef Closed => Theme.Ref("GitHubClosedBrush");
     public static ThemeRef Muted => Theme.Ref("GitHubMutedBrush");
-    public static ThemeRef Canvas => Theme.Ref("GitHubCanvasBrush");
-    public static ThemeRef Inset => Theme.Ref("GitHubInsetBrush");
-    public static ThemeRef Outline => Theme.Ref("GitHubOutlineBrush");
-    public static ThemeRef CodeFill => Theme.Ref("GitHubCodeBrush");
     public static ThemeRef OnState => Theme.Ref("GitHubOnStateBrush");
 
-    // Match Primer's foreground tokens in light/dark themes. Use the system's
-    // text color in contrast themes and preserve the different icon shapes.
+    // Reserve GitHub colors for subject states. Other surfaces use WinUI theme
+    // resources, including the card, branch, timeline and selection colors.
     public static void Register()
     {
         (string Key, string Light, string Dark, bool Background)[] colors =
         [
-            ("GitHubOpenBrush", "#1A7F37", "#3FB950", false),
-            ("GitHubMergedBrush", "#8250DF", "#AB7DF8", false),
-            ("GitHubClosedBrush", "#CF222E", "#F85149", false),
-            ("GitHubMutedBrush", "#59636E", "#A1ABB6", false),
-            ("GitHubCanvasBrush", "#FFFFFF", "#0D1117", true),
-            ("GitHubInsetBrush", "#F6F8FA", "#151B23", true),
-            ("GitHubOutlineBrush", "#D1D9E0", "#3D444D", false),
-            ("GitHubCodeBrush", "#EFF1F3", "#262C36", true),
+            ("GitHubOpenBrush", "#116329", "#56D364", false),
+            ("GitHubMergedBrush", "#6639BA", "#BC8CFF", false),
+            ("GitHubClosedBrush", "#B62324", "#FF7B72", false),
+            ("GitHubMutedBrush", "#424A53", "#C9D1D9", false),
             ("GitHubOnStateBrush", "#FFFFFF", "#FFFFFF", false),
-            ("GitHubOpenStateBrush", "#1A7F37", "#238636", true),
-            ("GitHubClosedStateBrush", "#CF222E", "#C52233", true),
-            ("GitHubMergedStateBrush", "#8250DF", "#7641D0", true),
+            ("GitHubOpenStateBrush", "#1A7F37", "#1A7F37", true),
+            ("GitHubClosedStateBrush", "#CF222E", "#CF222E", true),
+            ("GitHubMergedStateBrush", "#7641D0", "#7641D0", true),
             ("GitHubNeutralStateBrush", "#59636E", "#59636E", true),
         ];
         var sb = new StringBuilder("""
@@ -68,12 +61,10 @@ internal static class InboxTheme
         Application.Current.Resources.MergedDictionaries.Add((ResourceDictionary)XamlReader.Load(sb.ToString()));
     }
 
-    public static TextBlockElement SecondaryCaption(string text) => Caption(text).Foreground(Theme.SecondaryText);
+    public static TextBlockElement SecondaryBody(string text) => Body(text).Foreground(Theme.SecondaryText);
 
     public static Element NewLabel() =>
-        Grid(columns: [GridSize.Auto], rows: [GridSize.Auto],
-            Border(Empty()).Background(Theme.Accent).Opacity(0.11).CornerRadius(9).Grid(0, 0),
-            Caption("New").FontSize(11).SemiBold().Foreground(Theme.AccentText).Margin(6, 1).Grid(0, 0))
+        Body("New").SemiBold().Foreground(Theme.AccentText)
             .VAlign(VerticalAlignment.Center).ToolTip("You haven’t marked this conversation as read");
 
     public static Element Glyph(string glyph, double size, ThemeRef foreground) =>
@@ -83,8 +74,10 @@ internal static class InboxTheme
     private static void OnTrimmedChanged(TextBlock tb, IsTextTrimmedChangedEventArgs _) =>
         ToolTipService.SetToolTip(tb, tb.IsTextTrimmed ? tb.Text : null);
 
+    // Compose with any existing theme hooks, such as the failed-check color
+    // on a preview. Replacing those hooks leaves stale colors after a theme switch.
     public static TextBlockElement WithTrimmedToolTip(this TextBlockElement element) =>
-        element.OnMount(el =>
+        element.OnMountAdd(el =>
         {
             if (el is TextBlock tb)
             {
@@ -92,7 +85,7 @@ internal static class InboxTheme
                 tb.IsTextTrimmedChanged += OnTrimmedChanged;
                 ToolTipService.SetToolTip(tb, tb.IsTextTrimmed ? tb.Text : null);
             }
-        }).OnUnmount(el =>
+        }).OnUnmountAdd(el =>
         {
             if (el is TextBlock tb)
             {

@@ -75,7 +75,7 @@ internal sealed class ThreadList : Component<ThreadListProps>
         var content = HStack(8,
             Icon(FontIcon(collapsed ? Glyphs.ChevronRight : Glyphs.ChevronDown, fontSize: 12)),
             Body(group.Label).SemiBold(),
-            InboxTheme.SecondaryCaption($"{count:N0}").VAlign(VerticalAlignment.Center));
+            InboxTheme.SecondaryBody($"{count:N0}").VAlign(VerticalAlignment.Center));
         return Button(content, () => actions.ToggleGroup(group.Group))
             .SubtleButton()
             // The ListViewItem supplies the full-row hover. Keep the native

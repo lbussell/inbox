@@ -73,7 +73,7 @@ internal static class ThreadFilterBar
 
         return VStack(4, bar,
             Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
-                Caption(summary).Foreground(Theme.AccentText).MaxLines(1).WithTrimmedToolTip()
+                InboxTheme.SecondaryBody(summary).MaxLines(1).WithTrimmedToolTip()
                     .TextTrimming(TextTrimming.CharacterEllipsis).VAlign(VerticalAlignment.Center).Grid(0, 0),
                 Button(Icon(FontIcon(Glyphs.Clear, fontSize: 12)),
                         () => change(new ThreadFilters(Repository: filters.Repository, Query: filters.Query)))

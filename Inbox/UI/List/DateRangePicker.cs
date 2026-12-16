@@ -56,7 +56,7 @@ internal sealed class CustomDates : Component<CustomDatesProps>
             Button("Cancel", p.Cancel).AutomationId("BtnCancelDates")).HAlign(HorizontalAlignment.Right);
 
         return VStack(8, pickers, invalid
-            ? Caption("Choose an end date on or after the start date.").TextWrapping(TextWrapping.Wrap)
+            ? Body("Choose an end date on or after the start date.").TextWrapping(TextWrapping.Wrap)
             : Empty(), actions);
     }
 }

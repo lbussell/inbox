@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Inbox.Models;
 using Inbox.UI.Shared;
 using Markdig;
+using Markdig.Extensions.Alerts;
 using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
@@ -22,8 +23,7 @@ namespace Inbox.UI.Detail;
 internal sealed class MarkdownBody : Component<(string Text, string Repository)>
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAutoLinks().UseTaskLists().UsePipeTables().Build();
-    private const string Monospace = "Cascadia Mono, Consolas";
+        .UseAutoLinks().UseTaskLists().UsePipeTables().UseAlertBlocks().Build();
     private static readonly Regex DetailsHeader = new(
         @"^<details(?<open>\s+open)?>\s*<summary>(?<label>.*?)</summary>$",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking);
@@ -47,7 +47,14 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                     elements.Add(CodePanel(code.Lines.ToString()));
                     break;
                 case QuoteBlock quote:
-                    elements.Add(Border(Blocks(quote)).BorderBrush(Theme.ControlStrokeSecondary)
+                    var content = Blocks(quote);
+                    if (quote is AlertBlock alert)
+                    {
+                        var kind = alert.Kind.ToString().ToLowerInvariant();
+                        var label = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(kind);
+                        content = VStack(4, Body(label).SemiBold(), content);
+                    }
+                    elements.Add(Border(content).BorderBrush(Theme.ControlStrokeSecondary)
                         .BorderThickness(3, 0, 0, 0).Padding(12, 2));
                     break;
                 case ListBlock list:
@@ -64,7 +71,6 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                     break;
                 case LeafBlock { Inline: { } inlines }:
                     var paragraph = Body("").IsTextSelectionEnabled().TextWrapping(TextWrapping.Wrap)
-                        .LineHeight(block is HeadingBlock ? 0 : 21)
                         .Set(text =>
                         {
                             if (ReferenceEquals(text.Tag, inlines)) return;
@@ -72,12 +78,13 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                             text.TextHighlighters.Clear();
                             text.Inlines.Clear();
                             Append(text.Inlines, inlines, Props.Repository);
+                            EndLinkHitArea(text.Inlines);
                             StyleCode(text, null);
                         })
                         .OnMount(text => text.ActualThemeChanged += StyleCode)
                         .OnUnmount(text => text.ActualThemeChanged -= StyleCode);
                     if (block is HeadingBlock h)
-                        paragraph = paragraph.SemiBold().FontSize(h.Level <= 2 ? 18 : 16);
+                        paragraph = paragraph.SemiBold().FontSize(h.Level <= 2 ? 18 : 14);
                     else if (isHeader)
                         paragraph = paragraph.SemiBold();
                     elements.Add(paragraph);
@@ -110,7 +117,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
             open.Parent.AddRange(elements);
             elements = open.Parent;
         }
-        return elements.Count == 0 ? Empty() : VStack(container is ListItemBlock ? 6 : 14, elements.ToArray());
+        return elements.Count == 0 ? Empty() : VStack(container is ListItemBlock ? 4 : 12, elements.ToArray());
     }
 
     private static string PlainText(string html) => WebUtility.HtmlDecode(Tags.Replace(html, "")).Trim();
@@ -139,7 +146,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
 
     private static Element CodePanel(string text)
     {
-        var content = Body(text.TrimEnd()).FontFamily(Monospace).FontSize(12).LineHeight(18)
+        var content = Body(text.TrimEnd()).FontFamily(InboxTheme.Monospace)
             .IsTextSelectionEnabled().TextWrapping(TextWrapping.NoWrap);
         return Border(ScrollViewer(content) with
             {
@@ -148,7 +155,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                 VerticalScrollMode = ScrollMode.Disabled,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
             })
-            .Background(InboxTheme.Inset).CornerRadius(6).Padding(16, 12);
+            .Background(Theme.SubtleFill).CornerRadius(InboxTheme.ControlCornerRadius).Padding(12);
     }
 
     // Keep inline code in the selectable paragraph. Highlighter ranges are
@@ -168,12 +175,12 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
             {
                 if (inline is Run run)
                 {
-                    if (!insideLink && run.FontFamily?.Source == Monospace && run.Text.Length > 0)
+                    if (!insideLink && run.FontFamily?.Source == InboxTheme.Monospace && run.Text.Length > 0)
                     {
                         var dark = text.ActualTheme == ElementTheme.Dark;
                         spans ??= new TextHighlighter
                         {
-                            Background = ThemeRef.Resolve(InboxTheme.CodeFill.ResourceKey, dark) as Brush,
+                            Background = ThemeRef.Resolve(Theme.SubtleFill.ResourceKey, dark) as Brush,
                             Foreground = ThemeRef.Resolve(Theme.PrimaryText.ResourceKey, dark) as Brush,
                         };
                         spans.Ranges.Add(new TextRange { StartIndex = offset, Length = run.Text.Length });
@@ -208,7 +215,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
             Inline? inline = node switch
             {
                 LiteralInline literal => new Run { Text = literal.Content.ToString() },
-                CodeInline code => new Run { Text = code.Content, FontFamily = new FontFamily(Monospace), FontSize = 12 },
+                CodeInline code => new Run { Text = code.Content, FontFamily = new FontFamily(InboxTheme.Monospace) },
                 HtmlEntityInline entity => new Run { Text = entity.Transcoded.ToString() },
                 LineBreakInline => new LineBreak(),
                 HtmlInline html when html.Tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) => new LineBreak(),
@@ -220,8 +227,20 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                 ContainerInline children => SpanWithChildren(new Span(), children, repository),
                 _ => null,
             };
+            if (inline is LineBreak) EndLinkHitArea(target);
             if (inline != null) target.Add(inline);
         }
+    }
+
+    // WinUI maps clicks beyond the last character to that character. End
+    // a linked line with a plain space so its blank tail won't navigate.
+    // Empty runs and zero-width spaces are skipped during hit testing.
+    private static void EndLinkHitArea(InlineCollection inlines)
+    {
+        var last = inlines.LastOrDefault();
+        while (last is Span span && last is not Microsoft.UI.Xaml.Documents.Hyperlink)
+            last = span.Inlines.LastOrDefault();
+        if (last is Hyperlink) inlines.Add(new Run { Text = " " });
     }
 
     private static Span Link(string? address, ContainerInline? label)

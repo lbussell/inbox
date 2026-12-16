@@ -25,9 +25,11 @@ internal sealed partial class InboxShell : InboxComponent
         var settings = services.GetRequiredService<ISettingsStore>();
         var currentWindow = UseWindow();
         var announce = UseAnnounce();
-        var (width, _) = UseWindowSize();
+        var (width, height) = UseWindowSize();
         var textScale = UseTextScaleFactor();
-        var listWidth = width >= 1600 ? 460 : width >= 1008 ? 400 : 356;
+        // Leave room for the icon and gutters plus the scaled repository,
+        // number and hover action. Fall back to one pane when neither fits.
+        var listWidth = Math.Max(width >= 1600 ? 460 : width >= 1008 ? 400 : 356, 64 + 256 * textScale);
         var wide = width >= Math.Max(860, listWidth + 420 * textScale);
         var now = UseMinuteClock();
         var (sortOrder, setSortOrder) = UseSetting(settings, "InboxSortOrder", ActivitySortOrder.NewestFirst);
@@ -236,10 +238,10 @@ internal sealed partial class InboxShell : InboxComponent
                 !wide, textScale, now, listRef, refreshCommand, actions));
 
         var detailThread = wide || canGoBack ? selected : null;
-        var compactCommands = (wide ? width - listWidth : width) < 600 * textScale;
+        var layout = DetailLayout.For(wide ? width - listWidth : width, height, textScale);
         var detailPane = Component<NotificationDetailPane, NotificationDetailPaneProps>(
             new NotificationDetailPaneProps(detailThread, service, snapshot.ConversationRevision,
-                !wide, compactCommands, sortOrder, now, detailRef, actions));
+                !wide, layout, sortOrder, now, detailRef, actions));
 
         var workspace = MasterDetailLayout.Build(listPane, detailPane, wide, canGoBack, listWidth);
         var shell = Grid(

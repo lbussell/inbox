@@ -35,21 +35,25 @@ internal static class Octicons
         return Build(icon, onState ? InboxTheme.OnState : color, size).ToolTip($"{thread.KindLabel} · {thread.StateLabel}{locked}");
     }
 
-    public static Element Event(ActivityEvent activity, NotificationThread thread) => activity.Kind switch
+    public static Element Event(ActivityEvent activity, NotificationThread thread, double size)
     {
-        ActivityKind.Review when activity.ReviewState == "APPROVED" => Check(false),
-        ActivityKind.Review when activity.ReviewState == "CHANGES_REQUESTED" => Check(true),
-        ActivityKind.Opened => Build(thread.Kind == ThreadKind.Issue ? "issue-opened" : "git-pull-request", InboxTheme.Open),
-        ActivityKind.Commit => Build("git-commit", InboxTheme.Muted),
-        ActivityKind.Merged => Build("git-merge", InboxTheme.Merged),
-        ActivityKind.Draft => Build("git-pull-request-draft", InboxTheme.Muted),
-        ActivityKind.Ready => Build("git-pull-request", InboxTheme.Open),
-        ActivityKind.Closed when thread.Kind == ThreadKind.PullRequest => Build("git-pull-request-closed", InboxTheme.Closed),
-        ActivityKind.Closed when thread.State is SubjectState.NotPlanned or SubjectState.Duplicate => Build("skip", InboxTheme.Muted),
-        ActivityKind.Closed => Build("issue-closed", InboxTheme.Merged),
-        ActivityKind.Reopened => Build(thread.Kind == ThreadKind.Issue ? "issue-reopened" : "git-pull-request", InboxTheme.Open),
-        _ => Build("comment", InboxTheme.Muted),
-    };
+        var (icon, color) = activity.Kind switch
+        {
+            ActivityKind.Review when activity.ReviewState == "APPROVED" => ("check-circle", InboxTheme.Open),
+            ActivityKind.Review when activity.ReviewState == "CHANGES_REQUESTED" => ("x-circle", InboxTheme.Closed),
+            ActivityKind.Opened => (thread.Kind == ThreadKind.Issue ? "issue-opened" : "git-pull-request", InboxTheme.Open),
+            ActivityKind.Commit => ("git-commit", Theme.PrimaryText),
+            ActivityKind.Merged => ("git-merge", InboxTheme.Merged),
+            ActivityKind.Draft => ("git-pull-request-draft", Theme.PrimaryText),
+            ActivityKind.Ready => ("git-pull-request", InboxTheme.Open),
+            ActivityKind.Closed when thread.Kind == ThreadKind.PullRequest => ("git-pull-request-closed", InboxTheme.Closed),
+            ActivityKind.Closed when thread.State is SubjectState.NotPlanned or SubjectState.Duplicate => ("skip", Theme.PrimaryText),
+            ActivityKind.Closed => ("issue-closed", InboxTheme.Merged),
+            ActivityKind.Reopened => (thread.Kind == ThreadKind.Issue ? "issue-reopened" : "git-pull-request", InboxTheme.Open),
+            _ => ("comment", Theme.PrimaryText),
+        };
+        return Build(icon, color, size);
+    }
 
     public static Element Check(bool failed) =>
         Build(failed ? "x-circle" : "check-circle", failed ? InboxTheme.Closed : InboxTheme.Open);

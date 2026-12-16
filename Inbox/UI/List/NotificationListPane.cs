@@ -94,7 +94,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         if (p.Section == InboxSection.Read || snapshot.PendingMoves > 1)
             toolbar.Add(BulkAction(p));
         else if (p.CheckingMatches && p.List.Rows.Count > 0)
-            toolbar.Add(InboxTheme.SecondaryCaption("Checking matches…"));
+            toolbar.Add(InboxTheme.SecondaryBody("Checking matches…"));
         var controls = VStack(6, toolbar.ToArray()).Padding(16, 6, 16, 10);
 
         var message = p.ActionError ?? snapshot.RefreshError;
@@ -121,7 +121,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         var snapshot = p.Snapshot;
         if (snapshot.PendingMoves > 1)
             return HStack(8,
-                InboxTheme.SecondaryCaption($"Moving to Done · {snapshot.PendingMoves:N0} left").VAlign(VerticalAlignment.Center),
+                InboxTheme.SecondaryBody($"Moving to Done · {snapshot.PendingMoves:N0} left").VAlign(VerticalAlignment.Center),
                 Button("Stop", p.Actions.CancelMoves).SubtleButton().AutomationName("Stop moving notifications to Done"))
                 .HAlign(HorizontalAlignment.Right);
 
@@ -159,7 +159,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         if ((!p.Snapshot.CoversRange && p.Snapshot.RefreshError == null) || p.CheckingMatches)
             return VStack(12,
                 ProgressRing().Size(28, 28).HAlign(HorizontalAlignment.Center),
-                InboxTheme.SecondaryCaption(!p.Filters.IsActive
+                InboxTheme.SecondaryBody(!p.Filters.IsActive
                     ? "Loading GitHub notifications…" : "Looking for matches…")).Center();
 
         var hasFilters = p.Filters.IsActive;
@@ -179,7 +179,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             InboxTheme.Glyph(hasFilters ? Glyphs.Search : Glyphs.Inbox, 28, Theme.SecondaryText)
                 .HAlign(HorizontalAlignment.Center),
             TextBlock(title).SemiBold().HAlign(HorizontalAlignment.Center),
-            InboxTheme.SecondaryCaption(message).TextWrapping(TextWrapping.Wrap)
+            InboxTheme.SecondaryBody(message).TextWrapping(TextWrapping.Wrap)
                 .TextAlignment(TextAlignment.Center).MaxWidth(260),
             clear).Center().Padding(24);
     }

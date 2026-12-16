@@ -1,64 +1,61 @@
 using Inbox.UI.Shared;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
-using Microsoft.UI.Xaml.Media;
+using Windows.UI.Text;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
 
 internal static class GitHubLinks
 {
-    internal readonly record struct Part(string Text, Uri? Url = null, string? Name = null,
-        bool Strong = false, bool Code = false, bool Muted = false, string? Tip = null);
-
-    // Metadata uses ordinary text colors. In Markdown prose we leave WinUI's
-    // link color and underline intact, including for @mentions and #numbers.
-    public static TextBlockElement Metadata(params Part[] parts) =>
-        Body("").TextWrapping(TextWrapping.Wrap)
-            .Set(text =>
-            {
-                if (text.Tag is Part[] old && parts.SequenceEqual(old)) return;
-                text.Tag = parts;
-                SetInlines(text, null);
-            })
-            .OnMount(text => text.ActualThemeChanged += SetInlines)
-            .OnUnmount(text => text.ActualThemeChanged -= SetInlines);
-
-    private static void SetInlines(FrameworkElement element, object? _)
+    // Each link is its own content-sized control. An inline Hyperlink at the
+    // end of a stretched TextBlock also responds in the empty space after it.
+    public static Element Metadata(string label, Uri? target, string name, Action<string?> onError,
+        bool strong = false, bool code = false)
     {
-        if (element is not TextBlock text || text.Tag is not Part[] parts) return;
-        var dark = element.ActualTheme == ElementTheme.Dark;
-        text.Inlines.Clear();
-        foreach (var part in parts)
+        if (target == null)
         {
-            var tint = part.Muted ? InboxTheme.Muted : Theme.PrimaryText;
-            var foreground = ThemeRef.Resolve(tint.ResourceKey, dark) as Brush;
-            var run = new Run { Text = part.Text, Foreground = foreground };
-            if (part.Strong) run.FontWeight = FontWeights.SemiBold;
-            if (part.Code)
-            {
-                run.FontFamily = new FontFamily("Cascadia Mono, Consolas");
-                run.FontSize = 12;
-            }
-            if (part.Url == null)
-            {
-                text.Inlines.Add(run);
-                continue;
-            }
-
-            var link = new Hyperlink { NavigateUri = part.Url, UnderlineStyle = UnderlineStyle.None, Foreground = foreground };
-            link.Inlines.Add(run);
-            AutomationProperties.SetName(link, part.Name ?? part.Text);
-            ToolTipService.SetToolTip(link, part.Tip ?? part.Url.AbsoluteUri);
-            text.Inlines.Add(link);
+            var plain = strong ? Body(label).SemiBold() : Body(label);
+            if (code) plain = plain.FontFamily(InboxTheme.Monospace);
+            return plain.TextTrimming(TextTrimming.CharacterEllipsis).WithTrimmedToolTip()
+                .VAlign(VerticalAlignment.Center);
         }
+
+        var link = HyperlinkButton(label, onClick: () => ThreadActions.Open(target, onError))
+            .MinHeight(24).Padding(0).BorderThickness(0)
+            .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
+            .Foreground(Theme.PrimaryText)
+            .Resources(r => r
+                .Set("HyperlinkButtonForegroundPointerOver", Theme.PrimaryText)
+                .Set("HyperlinkButtonForegroundPressed", Theme.SecondaryText))
+            .AutomationName(name).ToolTip(code ? label : target.AbsoluteUri)
+            .Set(button =>
+            {
+                if (button.Content is not TextBlock content || content.Text != label)
+                    button.Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis };
+            })
+            .UnderlineOnHover();
+        if (strong) link = link.FontWeight(Microsoft.UI.Text.FontWeights.SemiBold);
+        if (code) link = link.FontFamily(InboxTheme.Monospace);
+        return link;
     }
 
+    public static T UnderlineOnHover<T>(this T control) where T : Element =>
+        control.OnPointerEntered((sender, _) => Underline(sender, true))
+            .OnPointerExited((sender, _) => Underline(sender, false))
+            .OnPointerCanceled((sender, _) => Underline(sender, false));
+
+    private static void Underline(object sender, bool visible)
+    {
+        if (sender is ContentControl { Content: TextBlock text })
+            text.TextDecorations = visible ? TextDecorations.Underline : TextDecorations.None;
+    }
+
+    // Keep WinUI's link color and underline for links in user-written Markdown.
     public static Hyperlink Prose(string text, Uri target)
     {
         var link = new Hyperlink { NavigateUri = target };
@@ -77,6 +74,9 @@ internal static class GitHubLinks
         return Button(picture, () => ThreadActions.Open(profile, onError))
             .SubtleButton().Padding(0).BorderThickness(0).CornerRadius(size / 2)
             .MinWidth(0).MinHeight(0).Size(size, size).IsTabStop(false)
+            .OnPointerEntered((button, _) => ((Button)button).Opacity = 0.75)
+            .OnPointerExited((button, _) => ((Button)button).Opacity = 1)
+            .OnPointerCanceled((button, _) => ((Button)button).Opacity = 1)
             .AutomationName($"Open {actor} on GitHub").ToolTip(profile.AbsoluteUri);
     }
 }

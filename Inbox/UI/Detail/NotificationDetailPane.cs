@@ -12,12 +12,27 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
 
+internal readonly record struct DetailLayout(bool Compact, int TitleLines, double BaseBranchWidth, double BadgeSize)
+{
+    public static DetailLayout For(double width, double height, double textScale)
+    {
+        // Preserve room for the timeline in short windows with enlarged text.
+        // The title and branch tooltips retain their complete text.
+        var compact = width < 600 * textScale;
+        var lines = (height / textScale) switch { < 320 => 1, < 420 => 2, _ => 3 };
+        // Body text uses a 20 DIP line. Match the first line plus its 4 DIP
+        // vertical insets, with a minimum of 32 for the Open button.
+        var badge = Math.Max(32, 8 + 20 * textScale);
+        return new(compact, lines, compact ? Math.Min(220, 130 * textScale) : 220, badge);
+    }
+}
+
 internal sealed record NotificationDetailPaneProps(
     NotificationThread? Thread,
     INotificationService Service,
     long ConversationRevision,
     bool IsNarrowLayout,
-    bool CompactCommands,
+    DetailLayout Layout,
     ActivitySortOrder SortOrder,
     DateTimeOffset Now,
     ElementRef<Control> DetailFocusRef,
@@ -38,8 +53,8 @@ internal sealed class NotificationDetailPane : Component<NotificationDetailPaneP
 
         var pad = p.IsNarrowLayout ? 16.0 : 24.0;
         var header = Border(VStack(8,
-                DetailHeader.Build(thread, p.DetailFocusRef, p.Actions, p.CompactCommands),
-                DetailHeader.BuildStatus(thread, p.SortOrder, p.Actions, p.Now, p.CompactCommands))
+                DetailHeader.Build(thread, p.DetailFocusRef, p.Actions, p.Layout),
+                DetailHeader.BuildStatus(thread, p.SortOrder, p.Actions, p.Now, p.Layout))
                 .MaxWidth(ActivityTimeline.ColumnMaxWidth)
                 .HAlign(HorizontalAlignment.Stretch))
             .Padding(pad, 12, pad, 12);
@@ -140,7 +155,8 @@ internal sealed class Conversation : Component<NotificationDetailPaneProps>
         }
 
         if (events.Length == 0) return feedback.VAlign(VerticalAlignment.Top);
-        var timeline = ActivityTimeline.Build(thread, entries, p.IsNarrowLayout ? 16 : 24, p.Actions.ReportError);
+        var timeline = ActivityTimeline.Build(thread, entries, p.IsNarrowLayout ? 16 : 24, p.Layout.BadgeSize,
+            p.Actions.ReportError);
         return p.SortOrder == ActivitySortOrder.NewestFirst
             ? Grid(columns: [GridSize.Star(1)], rows: [GridSize.Star(1), GridSize.Auto],
                 timeline.Grid(0, 0), feedback.Grid(1, 0))

@@ -16,6 +16,11 @@ internal sealed record ThreadRowProps(NotificationThread Thread, DateTimeOffset 
 
 internal sealed class ThreadRow : Component<ThreadRowProps>
 {
+    // Markdig's default alert renderer adds an HTML heading and an SVG, even
+    // to plain text. The preview only needs the message inside the alert.
+    private static readonly MarkdownPipeline PreviewPipeline =
+        new MarkdownPipelineBuilder().UseAlertBlocks((_, _) => { }).Build();
+
     // Reactor copies the template root's accessible name to the focusable ListViewItem.
     public static Element Build(NotificationThread thread, DateTimeOffset now, InboxActions actions)
     {
@@ -34,7 +39,7 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
         var label = thread.Summary == latest.Label ? thread.Summary : $"{thread.Summary} · {latest.Label}";
         if (string.IsNullOrWhiteSpace(latest.Message)) return label;
         var message = latest.Message;
-        var plain = latest.Kind == ActivityKind.Commit ? message : Markdown.ToPlainText(message);
+        var plain = latest.Kind == ActivityKind.Commit ? message : Markdown.ToPlainText(message, PreviewPipeline);
         var text = string.Join(' ', plain.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return text.Length == 0 ? label : $"{label} · {text}";
     }
@@ -45,18 +50,19 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
         var thread = Props.Thread;
         var unread = thread.Section == InboxSection.Inbox;
 
-        var time = InboxTheme.SecondaryCaption(RelativeTime.FormatShort(thread.LastActivityAt, Props.Now))
+        var time = InboxTheme.SecondaryBody(RelativeTime.FormatShort(thread.LastActivityAt, Props.Now))
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Center)
             .ToolTip(RelativeTime.FormatFullDateTime(thread.LastActivityAt));
 
-        var read = Button(HStack(5,
-                    Icon(FontIcon(Glyphs.Check, fontSize: 14)).VAlign(VerticalAlignment.Center),
-                    Caption("Mark as read").VAlign(VerticalAlignment.Center)),
+        var read = Button(HStack(6,
+                    Icon(FontIcon(Glyphs.Check, fontSize: 16)).VAlign(VerticalAlignment.Center),
+                    Body("Mark as read").VAlign(VerticalAlignment.Center)),
                 () => Props.Actions.Move(thread, InboxSection.Read))
             .SubtleButton()
             .MinHeight(28)
-            .Padding(8, 4)
+            .Padding(8, 3)
+            .Margin(0, -4, -4, -4)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Center)
             .IsTabStop(false)
@@ -64,29 +70,32 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .AutomationName("Mark as read")
             .ToolTip("Mark as read");
 
-        var metadata = Grid(
-            columns: [GridSize.Star(1), GridSize.Auto, GridSize.Auto],
-            rows: [GridSize.Auto],
-            InboxTheme.SecondaryCaption(thread.Reference)
+        // A long repository can trim, but keep the number and the New
+        // indicator anchored when the time is replaced by the hover action.
+        var reference = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
+            InboxTheme.SecondaryBody(thread.Repository)
                 .TextTrimming(TextTrimming.CharacterEllipsis)
                 .MaxLines(1)
                 .WithTrimmedToolTip()
-                .VAlign(VerticalAlignment.Center)
-                .Margin(0, 0, 8, 0)
                 .Grid(0, 0),
-            (thread.IsNewThread ? Caption("New").SemiBold().Foreground(Theme.AccentText)
-                .VAlign(VerticalAlignment.Center).Margin(0, 0, 10, 0) : Empty()).Grid(0, 1),
-            Border(hovered && unread ? read : time).MinHeight(28)
-                .HAlign(HorizontalAlignment.Right).Grid(0, 2));
+            InboxTheme.SecondaryBody($"#{thread.Number}").Margin(4, 0, 0, 0).Grid(0, 1))
+            .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center);
+        var metadata = Grid(
+            columns: [GridSize.Auto, GridSize.Star(1), GridSize.Auto],
+            rows: [GridSize.Auto],
+            (thread.IsNewThread ? InboxTheme.NewLabel().Margin(0, 0, 8, 0) : Empty()).Grid(0, 0),
+            reference.Margin(0, 0, 8, 0).Grid(0, 1),
+            Border(hovered && unread ? read : time).MinHeight(20).Grid(0, 2));
 
         var title = Body(thread.Title)
+            .Margin(0, 4, 0, 0)
             .TextWrapping(TextWrapping.Wrap)
             .TextTrimming(TextTrimming.CharacterEllipsis)
             .MaxLines(2)
             .WithTrimmedToolTip();
         if (unread) title = title.SemiBold();
 
-        var summary = Caption("").Foreground(Theme.SecondaryText)
+        var summary = InboxTheme.SecondaryBody("")
             .Set(text =>
             {
                 if (Equals(text.Tag, Props.Summary)) return;
@@ -102,19 +111,21 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .Margin(0, 4, 0, 0);
 
         var content = Grid(
-            columns: [GridSize.Px(26), GridSize.Star(1)],
+            columns: [GridSize.Px(28), GridSize.Star(1)],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto],
-            Octicons.Subject(thread)
+            Octicons.Subject(thread, 20)
                 .HAlign(HorizontalAlignment.Left)
-                .VAlign(VerticalAlignment.Center)
-                .Grid(0, 0),
+                .VAlign(VerticalAlignment.Top)
+                .Grid(0, 0, rowSpan: 3),
             metadata.Grid(0, 1),
             title.Grid(1, 1),
             summary.Grid(2, 1));
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
-            .Padding(4, 10, 0, 8)
+            // WinUI's ListViewItem contributes 12 on the left and 8 on
+            // the right inside the selection backplate.
+            .Padding(0, 14, 4, 14)
             .HAlign(HorizontalAlignment.Stretch)
             .OnPointerEntered((_, _) => setHovered(true))
             .OnPointerExited((_, _) => setHovered(false))
