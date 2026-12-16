@@ -71,9 +71,10 @@ internal static class ActivityTimeline
     }
 
     public static Element Build(
-        string threadTitle,
+        NotificationThread thread,
         IReadOnlyList<TimelineEntry> entries,
-        double horizontalPadding)
+        double horizontalPadding,
+        Action<string?> onError)
     {
         return (ItemsView(
                 entries,
@@ -81,11 +82,13 @@ internal static class ActivityTimeline
                 viewBuilder: (entry, _) => entry.DayLabel is not null
                     ? BuildDayHeaderItem(entry.DayLabel, entry.IsFirstDay)
                     : BuildEventRow(
+                        thread,
                         entry.Activity!,
                         entry.IsFirstInDay,
                         entry.IsLastInDay,
                         entry.EventIndex,
-                        entry.TotalEvents)) with
+                        entry.TotalEvents,
+                        onError)) with
             {
                 SelectionMode = ItemsViewSelectionMode.None,
                 IsItemInvokedEnabled = false,
@@ -95,7 +98,7 @@ internal static class ActivityTimeline
                 .Set("ItemContainerPressedBackground", "transparent"))
             .Padding(horizontalPadding, 14, horizontalPadding, 24)
             .AutomationId("TimelineScrollView")
-            .AutomationName($"{threadTitle}, chronological activity timeline");
+            .AutomationName($"{thread.Title}, activity timeline");
     }
 
     private static Element BuildDayHeaderItem(string dayLabel, bool isFirstDay) =>
@@ -110,13 +113,19 @@ internal static class ActivityTimeline
             .AutomationName(dayLabel);
 
     private static Element BuildEventRow(
+        NotificationThread thread,
         ActivityEvent activity,
         bool isFirstInDay,
         bool isLastInDay,
         int positionInSet,
-        int sizeOfSet)
+        int sizeOfSet,
+        Action<string?> onError)
     {
-        var sourceBadge = InboxTheme.EventSourceBadge(activity.Source)
+        var eventBadge = Border(Octicons.Event(activity.Kind, thread).Center())
+            .Size(32, 32)
+            .CornerRadius(16)
+            .Background(Theme.CardBackground)
+            .WithBorder(Theme.CardStroke, 1)
             .Margin(0, 6, 0, 0);
 
         Element topSegment = isFirstInDay
@@ -139,11 +148,11 @@ internal static class ActivityTimeline
             columns: [GridSize.Px(32)],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star(1)],
             topSegment.Grid(0, 0),
-            sourceBadge.Grid(1, 0),
+            eventBadge.Grid(1, 0),
             bottomSegment.Grid(2, 0))
             .Margin(0, 0, 12, 0);
 
-        var actorName = activity.Actor.DisplayName;
+        var actorName = activity.Actor;
         var headline = activity.Headline;
         var actorHeadlineBlock = Body("")
             .TextWrapping(TextWrapping.Wrap)
@@ -161,12 +170,11 @@ internal static class ActivityTimeline
                     Text = actorName,
                     FontWeight = FontWeights.SemiBold,
                 });
-                tb.Inlines.Add(InboxTheme.CreateSecondaryRunSpan($" {headline}"));
+                tb.Inlines.Add(new Run { Text = $" {headline}" });
             });
 
         var formattedTime = RelativeTime.FormatTimeOfDay(activity.Timestamp);
         var fullDateTime = RelativeTime.FormatFullDateTime(activity.Timestamp);
-        var sourceName = InboxTheme.GetDisplayName(activity.Source);
 
         var timeBlock = InboxTheme.SecondaryCaption(formattedTime)
             .VAlign(VerticalAlignment.Top)
@@ -179,14 +187,10 @@ internal static class ActivityTimeline
             actorHeadlineBlock.Grid(0, 0),
             timeBlock.Grid(0, 1));
 
-        var bodyText = Body(activity.Body)
-            .TextWrapping(TextWrapping.Wrap)
-            .IsTextSelectionEnabled(true);
+        var bodyText = Component<MarkdownBody, string>(activity.Body);
 
-        var card = Border(
-            VStack(4,
-                cardHeader,
-                bodyText))
+        var card = Border(string.IsNullOrWhiteSpace(activity.Body) ? cardHeader :
+                VStack(8, cardHeader, bodyText))
             .Background(Theme.CardBackground)
             .WithBorder(Theme.CardStroke, 1)
             .CornerRadius(InboxTheme.ControlCornerRadius)
@@ -195,7 +199,7 @@ internal static class ActivityTimeline
 
         var eventContextMenu = MenuItems(
             MenuItem("Copy message", () =>
-                ThreadActions.CopyText($"{activity.Actor.DisplayName} {activity.Headline}\n{activity.Body}")) with
+                ThreadActions.CopyText($"{activity.Actor} {activity.Headline}\n{activity.Body}", onError)) with
             {
                 IconElement = FontIcon(Inbox.UI.Shared.Glyphs.Copy, fontSize: 16),
             });
@@ -214,6 +218,6 @@ internal static class ActivityTimeline
             .PositionInSet(positionInSet, sizeOfSet)
             .FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
-            .AutomationName($"{activity.Actor.DisplayName} {activity.Headline}, {sourceName}, {fullDateTime}");
+            .AutomationName($"{activity.Actor} {activity.Headline}, {fullDateTime}");
     }
 }

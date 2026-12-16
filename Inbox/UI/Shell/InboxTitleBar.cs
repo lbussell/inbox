@@ -87,7 +87,7 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
             ? searchBox.Width(p.SearchWidth).HAlign(HorizontalAlignment.Center)
             : Empty();
 
-        var titleBar = (TitleBar("Unified Inbox") with
+        var titleBar = (TitleBar("GitHub Inbox") with
         {
             AutoRefreshDragRegions = true,
             IsBackButtonVisible = p.ShowBackButton,
@@ -127,7 +127,7 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
                 onTextChanged: p.OnSearchQueryChanged,
                 onQuerySubmitted: p.OnSearchQueryChanged) with
             {
-                PlaceholderText = "Search notifications\u2026",
+                PlaceholderText = "Search issues and pull requests",
                 QueryIcon = SymbolIcon("Find"),
             })
             .VAlign(VerticalAlignment.Center)
@@ -151,5 +151,5 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
                 }
             })
             .AutomationId("SearchAutoSuggestBox")
-            .AutomationName("Search notifications");
+            .AutomationName("Search by title, repository, author, or number");
 }

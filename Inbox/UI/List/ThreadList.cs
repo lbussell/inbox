@@ -1,9 +1,8 @@
 using Inbox.Models;
-using Inbox.UI.Shared;
+using Inbox.State;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Input;
-using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -13,91 +12,48 @@ internal sealed record ThreadListProps(
     IReadOnlyList<NotificationThread> Threads,
     string? SelectedThreadId,
     bool IsNarrowLayout,
-    string TrimmedQuery,
     DateTimeOffset Now,
     ElementRef<ListView> ListRef,
-    Action<string> OnSelectThread,
-    Action<string, bool> OnToggleMute,
-    Action<string, bool> OnToggleArchive);
+    InboxActions Actions);
 
-/// <summary>
-/// Virtualized thread list built on Reactor's templated ListView<T>, giving native Windows 11
-/// selection indicator styling, keyboard navigation, and per-row context menus with zero manual
-/// ContainerContentChanging or Style hacks.
-/// </summary>
 internal sealed class ThreadList : Component<ThreadListProps>
 {
     public override Element Render()
     {
         var p = Props;
-        var selectedIdx = -1;
-        if (!p.IsNarrowLayout && p.SelectedThreadId is not null)
+        var selectedIndex = -1;
+        if (!p.IsNarrowLayout && p.SelectedThreadId != null)
         {
             for (var i = 0; i < p.Threads.Count; i++)
             {
-                if (p.Threads[i].Id == p.SelectedThreadId)
-                {
-                    selectedIdx = i;
-                    break;
-                }
+                if (p.Threads[i].Id != p.SelectedThreadId) continue;
+                selectedIndex = i;
+                break;
             }
         }
 
         var listView = ListView(
                 p.Threads,
                 keySelector: t => t.Id,
-                viewBuilder: (thread, _) =>
-                    ThreadRow.Build(thread, p.Now, p.IsNarrowLayout, p.TrimmedQuery)
-                        .WithContextFlyout(MenuItems(
-                            ThreadActions.BuildContextMenu(thread, p.OnToggleMute, p.OnToggleArchive)))
-                        .AutomationName(ThreadRow.AccessibleName(thread, p.Now))) with
+                viewBuilder: (thread, _) => ThreadRow.Build(thread, p.Now, p.Actions)) with
             {
-                SelectionMode = p.IsNarrowLayout
-                    ? ListViewSelectionMode.None
-                    : ListViewSelectionMode.Single,
-                SelectedIndex = selectedIdx,
+                SelectionMode = p.IsNarrowLayout ? ListViewSelectionMode.None : ListViewSelectionMode.Single,
+                SelectedIndex = selectedIndex,
                 OnSelectedIndexChanged = idx =>
                 {
-                    if (!p.IsNarrowLayout && idx >= 0 && idx < p.Threads.Count)
-                    {
-                        var thread = p.Threads[idx];
-                        if (thread.Id != p.SelectedThreadId)
-                        {
-                            p.OnSelectThread(thread.Id);
-                        }
-                    }
+                    if (!p.IsNarrowLayout && idx >= 0 && idx < p.Threads.Count &&
+                        p.Threads[idx].Id != p.SelectedThreadId)
+                        p.Actions.SelectThread(p.Threads[idx].Id);
                 },
                 OnItemClick = thread =>
                 {
-                    if (p.IsNarrowLayout && thread is not null)
-                    {
-                        p.OnSelectThread(thread.Id);
-                    }
+                    if (p.IsNarrowLayout && thread != null) p.Actions.SelectThread(thread.Id);
                 },
             };
 
-        return listView
-            .Ref(p.ListRef)
+        return listView.Ref(p.ListRef)
             .Padding(4, 4, 4, 8)
-            .OnMount(el =>
-            {
-                // Keyboard ContextRequested (Shift+F10 / Menu key) originates on the focused ListViewItem
-                // and bubbles upward, skipping the inner row Border's ContextFlyout. Forward it cleanly.
-                if (el is ListView lv)
-                {
-                    lv.ContextRequested += (_, args) =>
-                    {
-                        if (!args.Handled &&
-                            args.OriginalSource is ListViewItem { ContentTemplateRoot: ContentControl { Content: FrameworkElement row } } &&
-                            row.ContextFlyout is { } flyout)
-                        {
-                            flyout.ShowAt(row);
-                            args.Handled = true;
-                        }
-                    };
-                }
-            })
             .AutomationId("NotificationListView")
-            .AutomationName("Unified notifications list");
+            .AutomationName("GitHub notifications");
     }
 }

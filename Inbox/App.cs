@@ -4,12 +4,10 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
 
-// Dependency Injection container is built once in ServiceRegistration.DefaultServiceProvider.
-// Swap MockNotificationService in ServiceRegistration.ConfigureServices when real providers are ready.
 ReactorApp.Run<App>(
     new WindowSpec
     {
-        Title = "Unified Inbox",
+        Title = "GitHub Inbox",
         Width = 1280,
         Height = 820,
         MinWidth = 680,

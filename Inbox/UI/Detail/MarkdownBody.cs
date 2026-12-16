@@ -1,0 +1,186 @@
+using System.Net;
+using System.Text.RegularExpressions;
+using Markdig;
+using Markdig.Extensions.Tables;
+using Markdig.Extensions.TaskLists;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
+using Microsoft.UI.Reactor;
+using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using static Microsoft.UI.Reactor.Factories;
+using Inline = Microsoft.UI.Xaml.Documents.Inline;
+
+namespace Inbox.UI.Detail;
+
+/// <summary>Render GitHub text as native, selectable WinUI content without executing HTML or fetching images.</summary>
+internal sealed class MarkdownBody : Component<string>
+{
+    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
+        .UseAutoLinks().UseTaskLists().UsePipeTables().Build();
+    private const string Monospace = "Cascadia Mono, Consolas";
+    private static readonly Regex DetailsHeader = new(
+        @"^<details(?<open>\s+open)?>\s*<summary>(?<label>.*?)</summary>$",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking);
+    private static readonly Regex Tags = new("<[^>]*>", RegexOptions.NonBacktracking);
+
+    public override Element Render() =>
+        UseMemo(() => Blocks(Markdown.Parse(Props, Pipeline)), Props);
+
+    private static Element Blocks(ContainerBlock container, bool isHeader = false)
+    {
+        var elements = new List<Element>();
+        var groups = new Stack<(List<Element> Parent, string Title, bool Expanded)>();
+        foreach (var block in container)
+        {
+            switch (block)
+            {
+                case Table table:
+                    elements.Add(BuildTable(table));
+                    break;
+                case CodeBlock code:
+                    elements.Add(CodePanel(code.Lines.ToString()));
+                    break;
+                case QuoteBlock quote:
+                    elements.Add(Border(Blocks(quote)).BorderBrush(Theme.ControlStrokeSecondary)
+                        .BorderThickness(3, 0, 0, 0).Padding(12, 2));
+                    break;
+                case ListBlock list:
+                    var number = int.TryParse(list.OrderedStart, out var start) ? start : 1;
+                    foreach (var item in list.OfType<ListItemBlock>())
+                    {
+                        var bullet = list.IsOrdered ? $"{number++}." : "•";
+                        elements.Add(Grid(columns: [GridSize.Auto, GridSize.Star(1)], rows: [GridSize.Auto],
+                            Body(bullet).Margin(4, 0, 8, 0).Grid(0, 0), Blocks(item).Grid(0, 1)));
+                    }
+                    break;
+                case ThematicBreakBlock:
+                    elements.Add(Border(Empty()).Height(1).Background(Theme.DividerStroke));
+                    break;
+                case LeafBlock { Inline: { } inlines }:
+                    var paragraph = Body("").IsTextSelectionEnabled().TextWrapping(TextWrapping.Wrap)
+                        .Set(text =>
+                        {
+                            if (ReferenceEquals(text.Tag, inlines)) return;
+                            text.Tag = inlines;
+                            text.Inlines.Clear();
+                            Append(text.Inlines, inlines);
+                        });
+                    if (block is HeadingBlock h)
+                        paragraph = paragraph.SemiBold().FontSize(h.Level <= 2 ? 18 : 16);
+                    else if (isHeader)
+                        paragraph = paragraph.SemiBold();
+                    elements.Add(paragraph);
+                    break;
+                case HtmlBlock html:
+                    var raw = html.Lines.ToString().Trim();
+                    var header = DetailsHeader.Match(raw);
+                    if (header.Success)
+                    {
+                        groups.Push((elements, PlainText(header.Groups["label"].Value), header.Groups["open"].Success));
+                        elements = [];
+                    }
+                    else if (raw.Equals("</details>", StringComparison.OrdinalIgnoreCase) && groups.TryPop(out var group))
+                    {
+                        group.Parent.Add(Expander(group.Title, VStack(8, elements.ToArray()), group.Expanded)
+                            .HAlign(HorizontalAlignment.Stretch));
+                        elements = group.Parent;
+                    }
+                    else if (!raw.StartsWith("<!--", StringComparison.Ordinal) && PlainText(raw) is { Length: > 0 } text)
+                    {
+                        elements.Add(Body(text).IsTextSelectionEnabled().TextWrapping(TextWrapping.Wrap));
+                    }
+                    break;
+            }
+        }
+        // Preserve all text if a comment contains an unclosed details block.
+        while (groups.TryPop(out var open))
+        {
+            open.Parent.Add(Body(open.Title).SemiBold());
+            open.Parent.AddRange(elements);
+            elements = open.Parent;
+        }
+        return elements.Count == 0 ? Empty() : VStack(8, elements.ToArray());
+    }
+
+    private static string PlainText(string html) => WebUtility.HtmlDecode(Tags.Replace(html, "")).Trim();
+
+    private static Element BuildTable(Table table)
+    {
+        var cells = new List<Element>();
+        var columns = table.ColumnDefinitions.Count;
+        for (var row = 0; row < table.Count; row++)
+        {
+            if (table[row] is not TableRow line) continue;
+            for (var col = 0; col < Math.Min(columns, line.Count); col++)
+            {
+                if (line[col] is not TableCell cell) continue;
+                var content = Border(Blocks(cell, line.IsHeader)).Padding(10, 6)
+                    .BorderBrush(Theme.CardStroke).BorderThickness(col == 0 ? 0 : 1, row == 0 ? 0 : 1, 0, 0);
+                if (line.IsHeader) content = content.Background(Theme.SubtleFill);
+                cells.Add(content.Grid(row, col));
+            }
+        }
+        if (cells.Count == 0) return Empty();
+        var grid = Grid(Enumerable.Repeat(GridSize.Star(1), columns).ToArray(),
+            Enumerable.Repeat(GridSize.Auto, table.Count).ToArray(), cells.ToArray());
+        return Border(grid).WithBorder(Theme.CardStroke, 1).CornerRadius(4);
+    }
+
+    private static Element CodePanel(string text)
+    {
+        var content = Body(text.TrimEnd()).FontFamily(Monospace).FontSize(13)
+            .IsTextSelectionEnabled().TextWrapping(TextWrapping.NoWrap);
+        return Border(ScrollViewer(content) with
+            {
+                HorizontalScrollMode = ScrollMode.Enabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollMode = ScrollMode.Disabled,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            })
+            .Background(Theme.SubtleFill).CornerRadius(4).Padding(12, 10);
+    }
+
+    private static void Append(InlineCollection target, ContainerInline content)
+    {
+        foreach (var node in content)
+        {
+            Inline? inline = node switch
+            {
+                LiteralInline literal => new Run { Text = literal.Content.ToString() },
+                CodeInline code => new Run { Text = code.Content, FontFamily = new FontFamily(Monospace) },
+                HtmlEntityInline entity => new Run { Text = entity.Transcoded.ToString() },
+                LineBreakInline => new LineBreak(),
+                HtmlInline html when html.Tag.StartsWith("<br", StringComparison.OrdinalIgnoreCase) => new LineBreak(),
+                TaskList task => new Run { Text = task.Checked ? "☑ " : "☐ " },
+                EmphasisInline emphasis => SpanWithChildren(emphasis.DelimiterCount > 1 ? new Bold() : new Italic(), emphasis),
+                AutolinkInline link => Link(link.Url, null),
+                LinkInline { IsImage: true } image => new Run { Text = image.FirstChild?.ToString() ?? "Image" },
+                LinkInline link => Link(link.Url, link),
+                ContainerInline children => SpanWithChildren(new Span(), children),
+                _ => null,
+            };
+            if (inline != null) target.Add(inline);
+        }
+    }
+
+    private static Span Link(string? address, ContainerInline? label)
+    {
+        Span span = Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.Scheme is "https" or "http"
+            ? new Hyperlink { NavigateUri = uri } : new Span();
+        if (label?.FirstChild == null)
+            span.Inlines.Add(new Run { Text = address ?? "" });
+        else
+            Append(span.Inlines, label);
+        return span;
+    }
+
+    private static Span SpanWithChildren(Span span, ContainerInline children)
+    {
+        Append(span.Inlines, children);
+        return span;
+    }
+}

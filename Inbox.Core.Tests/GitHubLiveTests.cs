@@ -1,0 +1,45 @@
+using Inbox.Models;
+using Inbox.Services;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Octokit.Internal;
+
+[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
+
+namespace Inbox.Core.Tests;
+
+[TestClass]
+public sealed class GitHubLiveTests
+{
+    [TestMethod]
+    [TestCategory("Live")]
+    public async Task SignedInAccountCanReadNotificationsAndConversations()
+    {
+        if (Environment.GetEnvironmentVariable("INBOX_LIVE_TESTS") != "1")
+            Assert.Inconclusive("Set INBOX_LIVE_TESTS=1 to run read-only GitHub integration tests.");
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct = timeout.Token;
+        using var http = new HttpClientAdapter(() => new GitHubNotificationService.VersionHandler());
+        var api = new GitHubApi(await GitHubCli.GetTokenAsync(ct), http);
+        var page = await api.GetPageAsync(false, 1, null, ct);
+        var done = await api.GetPageAsync(true, 1, null, ct);
+        Assert.IsTrue(page.Threads.All(t => t.Section != InboxSection.Done));
+        Assert.IsTrue(done.Threads.All(t => t.Section == InboxSection.Done));
+        var threads = page.Threads.Count > 0 ? page.Threads : done.Threads;
+        if (threads.Count == 0) Assert.Inconclusive("No issue or pull request notifications to inspect.");
+
+        var details = await api.GetSubjectsAsync(threads, ct);
+        Console.WriteLine($"Resolved {details.Count} of {threads.Count} items on page one.");
+        Assert.IsNotEmpty(details);
+        var current = await api.GetThreadAsync(threads[0].Id, ct);
+        Assert.AreEqual(threads[0].Key, current?.Key);
+        foreach (var thread in threads.Where(t => details.ContainsKey(t.Id)).DistinctBy(t => t.Kind))
+        {
+            var (timeline, subject) = await api.GetTimelineAsync(thread, null, ct);
+            Assert.IsNotNull(subject);
+            Assert.AreNotEqual(SubjectState.Unknown, subject.State);
+            Assert.IsTrue(timeline.Events.Any(e => e.Kind == ActivityKind.Opened));
+            Console.WriteLine($"{thread.Kind} timeline returned {timeline.Events.Count} entries.");
+        }
+    }
+}

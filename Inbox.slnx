@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="Inbox/Inbox.csproj" />
+  <Project Path="Inbox.Core/Inbox.Core.csproj" />
+  <Project Path="Inbox.Core.Tests/Inbox.Core.Tests.csproj" />
+</Solution>
