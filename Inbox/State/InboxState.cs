@@ -9,6 +9,10 @@ namespace Inbox.State;
 
 internal sealed record InboxUiState(
     InboxSection Section = InboxSection.Inbox,
+    NotificationRange Range = default,
+    DateGroup Collapsed = DateGroup.None,
+    int GroupLimit = 1,
+    bool IncludeAllRepositories = false,
     string? SelectedThreadId = null,
     bool NarrowShowDetail = false,
     bool NarrowSearchOpen = false);
@@ -17,6 +21,11 @@ internal sealed record InboxActions(
     Action<string> SelectThread,
     Action<InboxSection> SetSection,
     Action<ThreadFilters> SetFilters,
+    Action<NotificationRange> SetRange,
+    Action<DateGroup> ToggleGroup,
+    Action ShowEarlier,
+    Action LoadRepositories,
+    Action<IReadOnlyList<NotificationThread>> LoadDetails,
     Action<NotificationThread, InboxSection> Move,
     Action MoveAllToDone,
     Action CancelMoves,
@@ -49,9 +58,10 @@ internal abstract class InboxComponent : Component
     }
 
     protected (InboxSnapshot Snapshot, Action Refresh, CancellationToken Lifetime) UseInboxData(
-        INotificationService service)
+        INotificationService service, NotificationRange range)
     {
-        var lifetime = UseMemo(() => new CancellationTokenSource(), service);
+        var lifetime = UseMemo(() => new CancellationTokenSource(), service, range);
+        var token = lifetime.Token;
         var (snapshot, setSnapshot) = UseState(service.Snapshot, threadSafe: true);
         var queue = DispatcherQueue.GetForCurrentThread();
 
@@ -59,9 +69,9 @@ internal abstract class InboxComponent : Component
         {
             try
             {
-                await service.RefreshAsync(incremental, lifetime.Token);
+                await service.RefreshAsync(incremental, token, range);
             }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         }
 
         UseEffect(() =>
@@ -75,7 +85,7 @@ internal abstract class InboxComponent : Component
                 lifetime.Cancel();
                 lifetime.Dispose();
             };
-        }, service);
+        }, service, range);
 
         // Restart the timer on completion so polls never overlap a long initial sync.
         UseEffect(() =>
@@ -89,9 +99,47 @@ internal abstract class InboxComponent : Component
             timer.Tick += (_, _) => _ = Load(incremental: true);
             timer.Start();
             return () => timer.Stop();
-        }, snapshot.IsRefreshing, snapshot.PollInterval);
+        }, snapshot.IsRefreshing, snapshot.PollInterval, range);
 
-        return (snapshot, UseStableCallback(() => _ = Load(incremental: false)), lifetime.Token);
+        return (snapshot, UseStableCallback(() => _ = Load(incremental: false)), token);
+    }
+
+    protected bool UseFilterDetails(INotificationService service, InboxSnapshot snapshot, InboxSection section,
+        ThreadFilters filters, CancellationToken lifetime)
+    {
+        // Derive the wait from the actual candidates. This also disables a
+        // filtered bulk action during the debounce, before the first request.
+        var waiting = UseMemo(() => snapshot.CoversRange && filters.NeedsDetails &&
+            filters.DetailCandidates(snapshot.Threads, section).Any(t => t.NeedsDetails),
+            filters, section, snapshot.CoversRange, snapshot.Threads);
+        UseEffect(() =>
+        {
+            if (!waiting || snapshot.IsRefreshing)
+                return () => { };
+
+            var source = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+            var token = source.Token;
+            _ = Resolve();
+            return () =>
+            {
+                source.Cancel();
+                source.Dispose();
+            };
+
+            async Task Resolve()
+            {
+                try
+                {
+                    // A typed author or state filter is the only reason to
+                    // resolve offscreen metadata. Restrict it to possible hits.
+                    await Task.Delay(250, token);
+                    var candidates = filters.DetailCandidates(service.Snapshot.Threads, section);
+                    await service.EnsureDetailsAsync(candidates, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
+        }, filters, section, waiting, snapshot.IsRefreshing, lifetime);
+        return waiting;
     }
 
     protected (T Value, Action<T> SetValue) UseSetting<T>(ISettingsStore store, string key, T fallback)

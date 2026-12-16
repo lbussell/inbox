@@ -13,7 +13,8 @@ internal static class ThreadFilterBar
     private static readonly string[] ReasonNames = ["Any reason", "Assigned to you", "You opened", "Mentioned",
         "Review requested", "Participating"];
 
-    public static Element Build(string[] repositories, ThreadFilters filters, double scale, Action<ThreadFilters> change)
+    public static Element Build(string[] repositories, ThreadFilters filters, double scale, Action<ThreadFilters> change,
+        Action includeEarlier)
     {
         var selected = Array.FindIndex(repositories,
             name => name.Equals(filters.Repository, StringComparison.OrdinalIgnoreCase));
@@ -23,6 +24,7 @@ internal static class ThreadFilterBar
                 var value = i == 0 ? null : repositories[i];
                 if (value != filters.Repository) change(filters with { Repository = value });
             })
+            .DropDownOpened(includeEarlier)
             .HAlign(HorizontalAlignment.Stretch)
             .AutomationId("RepositoryFilter")
             .AutomationName("Filter by repository")

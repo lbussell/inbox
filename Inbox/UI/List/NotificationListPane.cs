@@ -13,21 +13,19 @@ namespace Inbox.UI.List;
 
 internal sealed record NotificationListPaneProps(
     InboxSnapshot Snapshot,
-    IReadOnlyList<NotificationThread> VisibleThreads,
+    InboxList List,
     string? SelectedThreadId,
     InboxSection Section,
+    NotificationRange Range,
     ThreadFilters Filters,
+    bool CheckingMatches,
     string? ActionError,
     bool IsNarrowLayout,
     double TextScale,
     DateTimeOffset Now,
     ElementRef<ListView> ListRef,
     Command RefreshCommand,
-    InboxActions Actions)
-{
-    public bool CheckingMatches => Snapshot.PendingDetails > 0 &&
-        (Filters.Status != StatusFilter.Any || !string.IsNullOrWhiteSpace(Filters.Query));
-}
+    InboxActions Actions);
 
 internal sealed class NotificationListPane : Component<NotificationListPaneProps>
 {
@@ -35,12 +33,20 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
     {
         var p = Props;
         var snapshot = p.Snapshot;
+        var (editing, setEditing) = UseState(false);
+        void ApplyRange(NotificationRange range)
+        {
+            setEditing(false);
+            p.Actions.SetRange(range);
+        }
         var repositories = UseMemo(() =>
         {
-            var names = snapshot.Threads.Select(t => t.Repository).Distinct(StringComparer.OrdinalIgnoreCase)
+            var names = snapshot.Threads.Select(t => t.Repository)
+                .Concat(p.Filters.Repository is { } repository ? new[] { repository } : Array.Empty<string>())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Order(StringComparer.OrdinalIgnoreCase);
             return new[] { "All repositories" }.Concat(names).ToArray();
-        }, snapshot.Threads);
+        }, snapshot.Threads, p.Filters.Repository);
 
         var tabs = SelectorBar(
             items: [SelectorBarItem("Inbox"), SelectorBarItem("Read"), SelectorBarItem("Done")],
@@ -73,9 +79,14 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             tabs.VAlign(VerticalAlignment.Center).Grid(0, 0),
             refresh.VAlign(VerticalAlignment.Center).Grid(0, 1));
 
-        var filters = ThreadFilterBar.Build(repositories, p.Filters, p.TextScale, p.Actions.SetFilters);
-        var controls = VStack(8, header, filters, BuildStatus(p))
-            .Padding(16, 6, 16, 10);
+        var filters = ThreadFilterBar.Build(repositories, p.Filters, p.TextScale, p.Actions.SetFilters,
+            p.Actions.LoadRepositories);
+        var range = DateRangePicker.Build(p.Range, p.Now, snapshot.PendingMoves == 0, ApplyRange, () => setEditing(true));
+        var controls = VStack(6, header, filters, BuildStatus(p, range),
+                editing ? Component<CustomDates, CustomDatesProps>(
+                    new CustomDatesProps(p.Range, DateOnly.FromDateTime(p.Now.LocalDateTime), ApplyRange, () => setEditing(false)))
+                    : Empty())
+            .Padding(16, 6, 16, 6);
 
         var message = p.ActionError ?? snapshot.RefreshError;
         Element banner = message == null ? Empty() :
@@ -96,15 +107,14 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
             BuildListArea(p).Grid(3, 0));
     }
 
-    private static Element BuildStatus(NotificationListPaneProps p)
+    private static Element BuildStatus(NotificationListPaneProps p, Element range)
     {
         var snapshot = p.Snapshot;
-        var count = p.VisibleThreads.Count;
-        var loading = !snapshot.HasLoadedAllPages && snapshot.IsRefreshing;
-        var countLabel = count == 1 ? "1 notification" : $"{count:N0} notifications";
-        var label = loading ? $"Loading · {count:N0} so far" : countLabel;
-        if (!loading && snapshot.PendingDetails > 0 && p.Section != InboxSection.Read)
-            label = $"{countLabel} · Updating states ({snapshot.PendingDetails:N0} left)";
+        var count = p.List.Visible.Count;
+        var loading = snapshot.IsRefreshing && (!snapshot.HasLoadedAllPages || snapshot.HasEarlier);
+        var label = loading ? $"Loading · {count:N0} so far" :
+            p.CheckingMatches ? "Checking matches…" :
+            snapshot.HasEarlier || p.List.HasMoreGroups ? $"{p.List.Total:N0} loaded" : InboxSelectors.CountLabel(p.List.Total);
         Element action = Empty();
         if (snapshot.PendingMoves > 1)
         {
@@ -114,41 +124,44 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         }
         else if (p.Section == InboxSection.Read)
         {
-            var filtered = p.Filters != ThreadFilters.Empty;
-            var title = filtered ? "Move matches to Done" : "Move all to Done";
+            var filtered = p.Filters.IsActive;
+            var title = p.List.Visible.Count != p.List.Total ? "Move shown to Done" :
+                filtered ? "Move matches to Done" : "Move all to Done";
             action = Button(
                     HStack(6, Icon(FontIcon(Glyphs.Done, fontSize: 14)), TextBlock(title)),
                     p.Actions.MoveAllToDone)
                 .SubtleButton()
                 .MinHeight(32)
                 .Padding(8, 4)
-                .IsEnabled(count > 0 && snapshot.HasLoadedAllPages && snapshot.PendingMoves == 0 && !p.CheckingMatches)
+                .IsEnabled(count > 0 && snapshot.CoversRange && !snapshot.IsRefreshing && snapshot.RefreshError == null &&
+                    snapshot.PendingMoves == 0 && !p.CheckingMatches)
                 .AutomationId("BtnMoveAllToDone")
                 .AutomationName(title)
                 .ToolTip(loading ? "Waiting for all notifications to load" :
                     p.CheckingMatches ? "Waiting for GitHub states and authors to finish loading" :
-                    $"Move {countLabel} to Done on GitHub");
+                    $"Move {InboxSelectors.CountLabel(count)} from {p.Range.Label} to Done on GitHub");
         }
 
         var status = InboxTheme.SecondaryCaption(label).VAlign(VerticalAlignment.Center)
             .TextTrimming(TextTrimming.CharacterEllipsis).MaxLines(1).WithTrimmedToolTip()
             .AutomationId("NotificationCount");
-        Element line = p.TextScale > 1.3 && (p.Section == InboxSection.Read || snapshot.PendingMoves > 1)
-            ? VStack(4, status, action)
+        var showAction = p.Section == InboxSection.Read || snapshot.PendingMoves > 1;
+        var right = showAction ? action : status;
+        Element line = (p.TextScale > 1.25 || p.Range.Period == Period.Custom) && showAction
+            ? VStack(4, range, right)
             : Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
-                status.Grid(0, 0), action.VAlign(VerticalAlignment.Center).Grid(0, 1));
-        if (!loading && p.Section == InboxSection.Read && p.CheckingMatches && snapshot.PendingMoves == 0)
-            return VStack(4, line,
-                InboxTheme.SecondaryCaption($"Checking matches · {snapshot.PendingDetails:N0} items left")
-                    .TextWrapping(TextWrapping.Wrap).AutomationId("CheckingMatches"));
-        return line;
+                range.Grid(0, 0), right.VAlign(VerticalAlignment.Center).Grid(0, 1));
+        return showAction && (loading || p.CheckingMatches || snapshot.PendingMoves > 1) ? VStack(4, line, status) : line;
     }
 
     private static Element BuildListArea(NotificationListPaneProps p)
     {
-        if (p.VisibleThreads.Count > 0)
+        if (p.List.Rows.Count > 0)
             return Component<ThreadList, ThreadListProps>(new ThreadListProps(
-                p.VisibleThreads, p.SelectedThreadId, p.IsNarrowLayout, p.Now, p.ListRef, p.Actions))
+                p.List, p.SelectedThreadId, p.IsNarrowLayout,
+                p.List.HasMoreGroups ||
+                    (p.Snapshot.HasEarlier && !p.Snapshot.IsRefreshing && p.Snapshot.RefreshError == null),
+                p.Now, p.ListRef, p.Actions))
                 .WithKey(p.Section.ToString());
 
         if (p.Snapshot.RefreshError != null && p.Snapshot.Threads.Count == 0)
@@ -156,19 +169,19 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
                 .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Top)
                 .Margin(16).AutomationId("BtnRetryLoad");
 
-        if ((!p.Snapshot.HasLoadedAllPages && p.Snapshot.IsRefreshing) || p.CheckingMatches)
+        if ((!p.Snapshot.CoversRange && p.Snapshot.RefreshError == null) || p.CheckingMatches)
             return VStack(12,
                 ProgressRing().Size(28, 28).HAlign(HorizontalAlignment.Center),
-                InboxTheme.SecondaryCaption(p.Filters == ThreadFilters.Empty
+                InboxTheme.SecondaryCaption(!p.Filters.IsActive
                     ? "Loading GitHub notifications…" : "Looking for matches…")).Center();
 
-        var hasFilters = p.Filters != ThreadFilters.Empty;
+        var hasFilters = p.Filters.IsActive;
         var (title, message) = p.Section switch
         {
             _ when hasFilters => ("No matches", "Try a different search or clear your filters."),
-            InboxSection.Read => ("Nothing in Read", "Mark a notification as read to move it here."),
-            InboxSection.Done => ("Nothing in Done", "Completed notifications appear here until there’s new activity."),
-            _ => ("You’re all caught up", "New issue and pull request notifications will appear here."),
+            InboxSection.Read => ("Nothing in Read", "No read notifications in this date range."),
+            InboxSection.Done => ("Nothing in Done", "No completed notifications in this date range."),
+            _ => ("You’re all caught up", "No unread notifications in this date range."),
         };
         Element clear = hasFilters
             ? Button("Clear filters", () => p.Actions.SetFilters(ThreadFilters.Empty))

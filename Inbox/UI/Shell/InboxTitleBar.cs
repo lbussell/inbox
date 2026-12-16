@@ -151,5 +151,6 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
                 }
             })
             .AutomationId("SearchAutoSuggestBox")
-            .AutomationName("Search by title, repository, author, or number");
+            .AutomationName("Search by title, repository, @author, or number")
+            .ToolTip("Search by title, repository, @author, or #number");
 }
