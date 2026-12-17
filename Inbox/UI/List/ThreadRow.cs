@@ -62,9 +62,9 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
                 () => Props.Actions.Move(thread, InboxSection.Read))
             .SubtleButton()
             .MinHeight(26)
-            .Padding(8, 2)
-            // The text starts 8 DIPs below the backplate and ends 12 from
-            // its right edge. Inset the button by 6 on both sides.
+            // The 1 DIP border plus 5 DIP padding cancel the right overhang.
+            // Keep the label flush with timestamps and the button inset by 6.
+            .Padding(5, 2)
             .Margin(0, -2, -6, -2)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Top)
@@ -111,17 +111,20 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .MaxLines(2)
             .WithTrimmedToolTip();
 
-        // Let the text measure naturally. Neither the icon nor unused lines
-        // in a short preview should affect the spacing between text blocks.
+        // Use the native 16 DIP Octicon. Share the metadata row
+        // so its position follows the text even when the title wraps.
+        const double iconSize = 16;
         var content = Grid(
-            columns: [GridSize.Px(28), GridSize.Star(1)],
-            rows: [GridSize.Auto],
-            Octicons.Subject(thread, 20)
+            columns: [GridSize.Px(iconSize + 8), GridSize.Star(1)],
+            rows: [GridSize.Auto, GridSize.Auto],
+            Octicons.Subject(thread, iconSize)
+                // Segoe's visible capitals sit 1 DIP below the line-box center.
                 .Margin(0, 2, 0, 0)
                 .HAlign(HorizontalAlignment.Left)
-                .VAlign(VerticalAlignment.Top)
+                .VAlign(VerticalAlignment.Center)
                 .Grid(0, 0),
-            VStack(0, metadata, title, summary).Grid(0, 1));
+            metadata.Grid(0, 1),
+            VStack(0, title, summary).Grid(1, 1));
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
