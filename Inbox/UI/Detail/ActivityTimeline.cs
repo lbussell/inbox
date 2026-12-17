@@ -172,7 +172,7 @@ internal static class ActivityTimeline
             : Empty();
         var open = activity.Url is { } url
             ? Button(Icon(FontIcon(Glyphs.Open, fontSize: badgeSize / 2)), () => ThreadActions.Open(url, onError))
-                .SubtleButton().Size(badgeSize, badgeSize).Padding(6)
+                .BrowserLink().SubtleButton().Size(badgeSize, badgeSize).Padding(6)
                 .ToolTip("Open on GitHub").AutomationId($"OpenActivity_{activity.Id}")
                 .AutomationName($"Open {activity.Actor}’s activity on GitHub, {date}")
             : Empty();

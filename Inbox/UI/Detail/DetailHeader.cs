@@ -36,7 +36,7 @@ internal static class DetailHeader
             .AutomationId("DetailReference").AutomationName(thread.Reference);
 
         var open = Button(Icon(FontIcon(Glyphs.Open, fontSize: 16)), () => ThreadActions.Open(thread, actions.ReportError))
-            .SubtleButton().Size(32, 32).Padding(6)
+            .BrowserLink().SubtleButton().Size(32, 32).Padding(6)
             .Ref(focusRef)
             .AutomationId("BtnOpenGitHub")
             .AutomationName("Open in browser")
@@ -172,7 +172,7 @@ internal static class DetailHeader
                 .VAlign(VerticalAlignment.Center),
             Body(label).VAlign(VerticalAlignment.Center));
         return Button(content, () => ThreadActions.Open(thread.ChecksUrl, onError))
-            .SubtleButton().Padding(8, 4).MinHeight(32)
+            .BrowserLink().SubtleButton().Padding(8, 4).MinHeight(32)
             .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
             .AutomationId("DetailChecks").AutomationName($"{label}. Open checks on GitHub")
             .ToolTip(thread.ChecksUrl.AbsoluteUri);
@@ -201,7 +201,7 @@ internal static class DetailHeader
         Element name = branch.Url == null
             ? Border(text).CornerRadius(InboxTheme.ControlCornerRadius).Padding(8, 4).Background(Theme.SubtleFill)
                 .AutomationName(accessible)
-            : Button(text, () => ThreadActions.Open(branch.Url, onError)).MinHeight(32).Padding(8, 4)
+            : Button(text, () => ThreadActions.Open(branch.Url, onError)).BrowserLink().MinHeight(32).Padding(8, 4)
                 .AutomationName(accessible).UnderlineOnHover();
         return name.HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
             .AutomationId($"Detail{role}Branch")
@@ -227,7 +227,7 @@ internal static class DetailHeader
             Body($"+{added:N0}").SemiBold().Foreground(InboxTheme.Open),
             Body($"−{deleted:N0}").SemiBold().Foreground(InboxTheme.Closed),
             HStack(2, bars.ToArray()).VAlign(VerticalAlignment.Center));
-        return Button(diff, () => ThreadActions.Open(thread.FilesUrl, onError)).SubtleButton().MinHeight(32)
+        return Button(diff, () => ThreadActions.Open(thread.FilesUrl, onError)).BrowserLink().SubtleButton().MinHeight(32)
             .Padding(8, 4).AutomationId("DetailChanges")
             .AutomationName($"{added:N0} additions, {deleted:N0} deletions. View changed files")
             .ToolTip("View changed files on GitHub");

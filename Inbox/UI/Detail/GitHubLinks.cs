@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using Inbox.UI.Shared;
+using Microsoft.UI.Input;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -15,6 +17,17 @@ namespace Inbox.UI.Detail;
 
 internal static class GitHubLinks
 {
+    // Reactor creates standard Buttons for rich content. Set WinUI's
+    // element-local cursor and clear it before the button can be reused.
+    private static readonly InputSystemCursor Hand = InputSystemCursor.Create(InputSystemCursorShape.Hand);
+
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ProtectedCursor")]
+    private static extern void SetCursor(UIElement element, InputCursor? cursor);
+
+    public static ButtonElement BrowserLink(this ButtonElement button) =>
+        button.Set(element => SetCursor(element, Hand))
+            .OnUnmount(element => SetCursor(element, null));
+
     // Give links and plain text the same line box, including the hit-area inset.
     // Cascadia's figures sit one pixel below Segoe's at body size. Transfer
     // that inset to the bottom so the link's total height stays unchanged.
@@ -144,7 +157,7 @@ internal static class GitHubLinks
         if (profile == null) return picture;
         // The adjacent name supplies the keyboard link to the same profile.
         return Button(picture, () => ThreadActions.Open(profile, onError))
-            .SubtleButton().Padding(0).BorderThickness(0).CornerRadius(radius)
+            .BrowserLink().SubtleButton().Padding(0).BorderThickness(0).CornerRadius(radius)
             .MinWidth(0).MinHeight(0).Size(size, size).IsTabStop(false)
             .OnPointerEntered((button, _) => HighlightAvatar(button, true))
             .OnPointerExited((button, _) => HighlightAvatar(button, false))
