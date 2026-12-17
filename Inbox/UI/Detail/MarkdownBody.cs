@@ -5,6 +5,7 @@ using Inbox.Models;
 using Inbox.UI.Shared;
 using Markdig;
 using Markdig.Extensions.Alerts;
+using Markdig.Extensions.Emoji;
 using Markdig.Extensions.Tables;
 using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
@@ -24,7 +25,8 @@ namespace Inbox.UI.Detail;
 internal sealed class MarkdownBody : Component<(string Text, string Repository)>
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAutoLinks().UseTaskLists().UsePipeTables().UseAlertBlocks().Build();
+        .UseAutoLinks().UseTaskLists().UsePipeTables().UseAlertBlocks()
+        .UseEmojiAndSmiley(EmojiMapping.DefaultEmojisOnlyMapping).Build();
     private static readonly Regex DetailsHeader = new(
         @"^<details(?<open>\s+open)?>\s*<summary>(?<label>.*?)</summary>$",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.NonBacktracking);

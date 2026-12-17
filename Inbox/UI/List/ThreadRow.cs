@@ -3,6 +3,7 @@ using Inbox.Models;
 using Inbox.State;
 using Inbox.UI.Shared;
 using Markdig;
+using Markdig.Extensions.Emoji;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -21,7 +22,8 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
     // Markdig's default alert renderer adds an HTML heading and an SVG, even
     // to plain text. The preview only needs the message inside the alert.
     private static readonly MarkdownPipeline PreviewPipeline =
-        new MarkdownPipelineBuilder().UseAlertBlocks((_, _) => { }).Build();
+        new MarkdownPipelineBuilder().UseAlertBlocks((_, _) => { })
+            .UseEmojiAndSmiley(EmojiMapping.DefaultEmojisOnlyMapping).Build();
     private static readonly Regex HtmlMarkup = new(
         @"<!--.*?(?:-->|$)|</?(?:a|b|br|code|details|div|em|h[1-6]|i|img|li|ol|p|pre|samp|span|strong|summary|table|tbody|td|th|tr|ul)\b[^>]*>",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
