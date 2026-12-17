@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
 using Inbox.Models;
@@ -100,6 +101,7 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
                     else if (raw.Equals("</details>", StringComparison.OrdinalIgnoreCase) && groups.TryPop(out var group))
                     {
                         group.Parent.Add(Expander(group.Title, VStack(8, elements.ToArray()), group.Expanded)
+                            .HorizontalContentAlignment(HorizontalAlignment.Stretch)
                             .HAlign(HorizontalAlignment.Stretch));
                         elements = group.Parent;
                     }
@@ -199,22 +201,21 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
         {
             // Link labels and code spans have their own semantics. Only scan
             // plain text, including text inside bold and italic spans.
-            if (repository != null && node is LiteralInline plain)
+            if (node is LiteralInline plain)
             {
                 var text = plain.Content.ToString();
                 var pos = 0;
-                foreach (var reference in GitHubReference.Find(text, repository))
+                foreach (var reference in repository == null ? [] : GitHubReference.Find(text, repository))
                 {
-                    if (reference.Index > pos) target.Add(new Run { Text = text[pos..reference.Index] });
+                    if (reference.Index > pos) AppendLiteral(target, text[pos..reference.Index]);
                     target.Add(GitHubLinks.Prose(reference.Text, reference.Url));
                     pos = reference.Index + reference.Text.Length;
                 }
-                if (pos < text.Length) target.Add(new Run { Text = text[pos..] });
+                if (pos < text.Length) AppendLiteral(target, text[pos..]);
                 continue;
             }
             Inline? inline = node switch
             {
-                LiteralInline literal => new Run { Text = literal.Content.ToString() },
                 CodeInline code => new Run { Text = code.Content, FontFamily = new FontFamily(InboxTheme.Monospace) },
                 HtmlEntityInline entity => new Run { Text = entity.Transcoded.ToString() },
                 LineBreakInline => new LineBreak(),
@@ -230,6 +231,31 @@ internal sealed class MarkdownBody : Component<(string Text, string Repository)>
             if (inline is LineBreak) EndLinkHitArea(target);
             if (inline != null) target.Add(inline);
         }
+    }
+
+    // WinUI clips color glyphs when synthesizing bold. Keep joined emoji
+    // and their modifiers in one normal-weight run inside emphasized text.
+    private static void AppendLiteral(InlineCollection target, string text)
+    {
+        if (System.Text.Ascii.IsValid(text))
+        {
+            target.Add(new Run { Text = text });
+            return;
+        }
+        var start = 0;
+        for (var i = 0; i < text.Length;)
+        {
+            var length = StringInfo.GetNextTextElementLength(text, i);
+            if (char.GetUnicodeCategory(text, i) == UnicodeCategory.OtherSymbol &&
+                char.ConvertToUtf32(text, i) is >= 0x1F000 and <= 0x1FAFF or >= 0x2600 and <= 0x27BF)
+            {
+                if (i > start) target.Add(new Run { Text = text[start..i] });
+                target.Add(new Run { Text = text.Substring(i, length), FontWeight = Microsoft.UI.Text.FontWeights.Normal });
+                start = i + length;
+            }
+            i += length;
+        }
+        if (start < text.Length) target.Add(new Run { Text = text[start..] });
     }
 
     // WinUI maps clicks beyond the last character to that character. End

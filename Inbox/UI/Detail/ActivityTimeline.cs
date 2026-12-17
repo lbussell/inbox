@@ -139,22 +139,28 @@ internal static class ActivityTimeline
         Action<string?> onError)
     {
         var activity = entry.Activity;
-        var parts = new List<Element>
-        {
-            GitHubLinks.Metadata(activity.Actor, activity.ActorUrl, $"Open {activity.Actor} on GitHub",
-                onError, strong: true).AutomationId($"Actor_{activity.Id}"),
-            GitHubLinks.Caption(activity.ActionText).TextWrapping(TextWrapping.Wrap),
-        };
+        var actor = GitHubLinks.Metadata(activity.Actor, activity.ActorUrl, $"Open {activity.Actor} on GitHub",
+            onError, strong: true).AutomationId($"Actor_{activity.Id}");
+        var action = GitHubLinks.Caption(activity.ActionText).TextWrapping(TextWrapping.NoWrap)
+            .TextTrimming(TextTrimming.CharacterEllipsis).WithTrimmedToolTip();
+        var time = GitHubLinks.Caption($"at {RelativeTime.FormatTimeOfDay(activity.Timestamp)}")
+            .TextWrapping(TextWrapping.NoWrap).ToolTip(date).AutomationId($"Time_{activity.Id}");
+        Element tail = time.Flex(shrink: 0);
         if (activity.Target is { Length: > 0 } target)
         {
             var label = activity.Kind == ActivityKind.Commit
                 ? $"Open commit {target} on GitHub" : $"Open discussion on {target} on GitHub";
-            parts.Add(GitHubLinks.Metadata(target, activity.Url, label, onError, code: true)
-                .AutomationId($"Target_{activity.Id}"));
+            var link = GitHubLinks.Metadata(target, activity.Url, label, onError, code: true)
+                .AutomationId($"Target_{activity.Id}");
+            // Measure the actor and action before the path. Keep the time
+            // adjacent to a short target and reserve its full width.
+            tail = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
+                    link.VAlign(VerticalAlignment.Bottom).Grid(0, 0),
+                    time.Margin(4, 0, 0, 0).Grid(0, 1))
+                .HAlign(HorizontalAlignment.Left).Flex(grow: 1, basis: 0, minWidth: 124);
         }
-        parts.Add(GitHubLinks.Caption($"at {RelativeTime.FormatTimeOfDay(activity.Timestamp)}")
-            .ToolTip(date).AutomationId($"Time_{activity.Id}"));
-        var text = FlexRow(parts.ToArray()) with { Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Baseline, ColumnGap = 4 };
+        var text = FlexRow(actor.Flex(shrink: 1), action.Flex(shrink: activity.Target == null ? 1 : 0), tail)
+            with { Wrap = FlexWrap.NoWrap, AlignItems = FlexAlign.Baseline, ColumnGap = 4 };
         var hint = lastRead is { } read ? $"New since {RelativeTime.FormatFullDateTime(read)}" : "New activity";
         var marker = entry.IsNew
             ? Border(Empty()).Size(8, 8).CornerRadius(4).Background(Theme.Accent)
@@ -167,8 +173,7 @@ internal static class ActivityTimeline
                 .ToolTip("Open on GitHub").AutomationId($"OpenActivity_{activity.Id}")
                 .AutomationName($"Open {activity.Actor}’s activity on GitHub, {date}")
             : Empty();
-        // Align the dot and open button to the badge on the first line, even
-        // when there's no permalink or the text wraps onto another line.
+        // Align the dot and open button to the badge even without a permalink.
         var commands = Grid(columns: [GridSize.Px(24), GridSize.Px(badgeSize)], rows: [GridSize.Px(badgeSize)],
             marker.Grid(0, 0), open.Grid(0, 1)).VAlign(VerticalAlignment.Top);
         return Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],

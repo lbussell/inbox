@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Foundation;
 using Windows.UI.Text;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -46,7 +47,13 @@ internal static class GitHubLinks
             .AutomationName(name).ToolTip(code ? label : target.AbsoluteUri)
             .Set(button =>
             {
-                if (button.Content is not TextBlock content || content.Text != label)
+                var slash = code ? label.LastIndexOf('/') : -1;
+                if (slash > 0)
+                {
+                    if (button.Content is not PathLabel path || path.Path != label)
+                        button.Content = new PathLabel(label, slash);
+                }
+                else if (button.Content is not TextBlock content || content.Text != label)
                     button.Content = new TextBlock { Text = label, TextTrimming = TextTrimming.CharacterEllipsis };
             })
             .UnderlineOnHover();
@@ -62,8 +69,56 @@ internal static class GitHubLinks
 
     private static void Underline(object sender, bool visible)
     {
-        if (sender is ContentControl { Content: TextBlock text })
-            text.TextDecorations = visible ? TextDecorations.Underline : TextDecorations.None;
+        var decoration = visible ? TextDecorations.Underline : TextDecorations.None;
+        if (sender is ContentControl { Content: TextBlock text }) text.TextDecorations = decoration;
+        if (sender is ContentControl { Content: PathLabel path }) path.Underline(decoration);
+    }
+
+    // Keep one focusable link. Measure the filename first, then give the
+    // directory whatever remains so the ellipsis falls inside the path.
+    private sealed partial class PathLabel : Panel
+    {
+        public string Path { get; }
+        private readonly TextBlock _folder;
+        private readonly TextBlock _separator = new() { Text = "/" };
+        private readonly TextBlock _file;
+
+        public PathLabel(string path, int slash)
+        {
+            Path = path;
+            _folder = new TextBlock { Text = path[..slash], TextTrimming = TextTrimming.CharacterEllipsis };
+            _file = new TextBlock { Text = path[(slash + 1)..], TextTrimming = TextTrimming.CharacterEllipsis };
+            Children.Add(_folder);
+            Children.Add(_separator);
+            Children.Add(_file);
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            _file.Measure(availableSize);
+            _separator.Measure(availableSize);
+            var remaining = availableSize.Width - _file.DesiredSize.Width - _separator.DesiredSize.Width;
+            _folder.Measure(new Size(Math.Max(0, remaining), availableSize.Height));
+            return new Size(Math.Min(availableSize.Width,
+                _folder.DesiredSize.Width + _separator.DesiredSize.Width + _file.DesiredSize.Width), _file.DesiredSize.Height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var slash = _separator.DesiredSize.Width;
+            var folder = finalSize.Width - _file.DesiredSize.Width - slash;
+            // Drop the entire prefix when even an ellipsis and slash won't fit.
+            var showFolder = folder >= slash;
+            _folder.Opacity = _separator.Opacity = showFolder ? 1 : 0;
+            _folder.Arrange(new Rect(0, 0, Math.Max(0, folder), finalSize.Height));
+            _separator.Arrange(new Rect(Math.Max(0, folder), 0, slash, finalSize.Height));
+            var start = showFolder ? folder + slash : 0;
+            _file.Arrange(new Rect(start, 0, finalSize.Width - start, finalSize.Height));
+            return finalSize;
+        }
+
+        public void Underline(TextDecorations decoration) =>
+            _folder.TextDecorations = _separator.TextDecorations = _file.TextDecorations = decoration;
     }
 
     // Keep WinUI's link color and underline for links in user-written Markdown.
