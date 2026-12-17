@@ -6,7 +6,6 @@ using Microsoft.UI.Reactor.Layout;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using Windows.Foundation;
 using MenuFlyoutItemBase = Microsoft.UI.Reactor.Core.MenuFlyoutItemBase;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -15,14 +14,13 @@ namespace Inbox.UI.Detail;
 internal static class ActivityTimeline
 {
     public const double ColumnMaxWidth = 920.0;
-    // A page contains 50 events plus date headings and inline reviews.
-    // Bound the number of Markdown views kept alive for a large conversation.
-    private const int MeasuredRowLimit = 100;
 
     public static Element Build(NotificationThread thread, IReadOnlyList<TimelineEntry> entries,
         double horizontalPadding, double badgeSize, Action<string?> onError)
     {
-        return (ItemsView(entries, keySelector: e => e.Key,
+        // Use the same native ListView as the sidebar. WinUI owns wheel
+        // distance, inertia and virtualization for both panes.
+        return (ListView(entries, keySelector: e => e.Key,
                 viewBuilder: (entry, _) => entry switch
                 {
                     TimelineEntry.Day day => DayHeader(day),
@@ -31,59 +29,43 @@ internal static class ActivityTimeline
                     _ => throw new InvalidOperationException("Unknown timeline row."),
                 }) with
             {
-                SelectionMode = ItemsViewSelectionMode.None,
-                IsItemInvokedEnabled = false,
+                SelectionMode = ListViewSelectionMode.None,
             })
-            .Set(view =>
+            .Set(list =>
             {
-                if (entries.Count <= MeasuredRowLimit && view.Layout is not TimelineLayout)
-                    view.Layout = new TimelineLayout();
-                else if (entries.Count > MeasuredRowLimit && view.Layout is TimelineLayout)
-                    view.Layout = new StackLayout();
-                WheelScrolling.Enable(view);
+                list.ItemContainerStyle ??= new Style(typeof(ListViewItem))
+                {
+                    Setters =
+                    {
+                        new Setter(Control.PaddingProperty, new Thickness(0)),
+                        new Setter(FrameworkElement.MinHeightProperty, 0d),
+                        new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch),
+                    }
+                };
             })
-            .Resources(r => r
-                .Set("ItemContainerPointerOverBackground", "transparent")
-                .Set("ItemContainerPressedBackground", "transparent"))
+            .OnMountAdd(list => ((ListView)list).ContainerContentChanging += OnContainerContentChanging)
+            .OnUnmountAdd(list => ((ListView)list).ContainerContentChanging -= OnContainerContentChanging)
             .Padding(horizontalPadding, 16, horizontalPadding, 24)
             .AutomationId("TimelineScrollView")
             .AutomationName($"{thread.Title}, activity timeline");
     }
 
-    // A single tall comment can move StackLayout's estimated scroll origin
-    // by several screens. Measure ordinary timelines once at their real widths.
-    private sealed partial class TimelineLayout : NonVirtualizingLayout
+    // Keyboard context requests target the ListViewItem, while a mouse
+    // targets the content. Clear the menu when WinUI recycles the container.
+    private static void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        protected override Size MeasureOverride(NonVirtualizingLayoutContext context, Size availableSize)
-        {
-            var height = 0d;
-            var width = Math.Min(ColumnMaxWidth, availableSize.Width);
-            var size = new Size(width, double.PositiveInfinity);
-            foreach (var child in context.Children)
-            {
-                child.Measure(size);
-                height += child.DesiredSize.Height;
-            }
-            return new Size(width, height);
-        }
-
-        protected override Size ArrangeOverride(NonVirtualizingLayoutContext context, Size finalSize)
-        {
-            var y = 0d;
-            foreach (var child in context.Children)
-            {
-                child.Arrange(new Rect(0, y, finalSize.Width, child.DesiredSize.Height));
-                y += child.DesiredSize.Height;
-            }
-            return finalSize;
-        }
+        var container = args.ItemContainer;
+        var template = container.ContentTemplateRoot as ContentControl;
+        var row = args.InRecycleQueue ? null : template?.Content as FrameworkElement;
+        container.ContextFlyout = row?.ContextFlyout;
+        container.IsTabStop = row?.ContextFlyout != null;
     }
 
     private static Element DayHeader(TimelineEntry.Day day) =>
-        ItemContainer(InboxTheme.SecondaryBody(day.Label).SemiBold()
+        Border(InboxTheme.SecondaryBody(day.Label).SemiBold()
                 .Margin(0, day.First ? 0 : 12, 0, 8))
             .MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
-            .IsTabStop(false).AutomationName(day.Label);
+            .AutomationName(day.Label);
 
     private static Element Dots() =>
         (Line(0, 1, 100, 1) with { StrokeThickness = 2 })
@@ -115,8 +97,8 @@ internal static class ActivityTimeline
             Dots().Grid(0, 0),
             InboxTheme.SecondaryBody(next).SemiBold().Margin(12, 0).Grid(0, 1),
             Dots().Grid(0, 2)).Margin(0, 12, 0, 12).ToolTip(tip);
-        return ItemContainer(rule).MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
-            .IsTabStop(false).AutomationId("ReadBoundary").AutomationName(description).FullDescription(tip);
+        return Border(rule).MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
+            .AutomationId("ReadBoundary").AutomationName(description).FullDescription(tip);
     }
 
     private static Element EventRow(NotificationThread thread, TimelineEntry.Event entry, double badgeSize,
@@ -155,9 +137,9 @@ internal static class ActivityTimeline
             IconElement = FontIcon(Glyphs.Copy, fontSize: 16),
         });
 
-        return ItemContainer(row)
+        return Border(row)
             .MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
-            .IsTabStop(true).WithContextFlyout(MenuItems(actions.ToArray()))
+            .WithContextFlyout(MenuItems(actions.ToArray()))
             .PositionInSet(entry.Position, entry.Count).FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
             .AutomationName($"{(entry.IsNew ? "New, " : "")}{activity.Actor} {activity.Headline}, {fullDateTime}");

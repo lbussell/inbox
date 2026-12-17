@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using Inbox.Models;
 using Inbox.State;
-using Inbox.UI.Shared;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
@@ -43,7 +42,6 @@ internal sealed class ThreadViewport : IDisposable
             ItemsSource = _keys, ItemContainerTransitions = [],
             Padding = new Thickness(4, 4, 4, BottomPadding),
         };
-        WheelScrolling.Enable(_list);
         _list.ChoosingItemContainer += Prepare;
         _list.ContainerContentChanging += Recycle;
         _list.SelectionChanged += OnSelected;
