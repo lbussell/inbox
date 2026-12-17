@@ -6,6 +6,7 @@ using Microsoft.UI.Reactor.Layout;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Windows.Foundation;
 using MenuFlyoutItemBase = Microsoft.UI.Reactor.Core.MenuFlyoutItemBase;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -14,6 +15,9 @@ namespace Inbox.UI.Detail;
 internal static class ActivityTimeline
 {
     public const double ColumnMaxWidth = 920.0;
+    // A page contains 50 events plus date headings and inline reviews.
+    // Bound the number of Markdown views kept alive for a large conversation.
+    private const int MeasuredRowLimit = 100;
 
     public static Element Build(NotificationThread thread, IReadOnlyList<TimelineEntry> entries,
         double horizontalPadding, double badgeSize, Action<string?> onError)
@@ -30,12 +34,49 @@ internal static class ActivityTimeline
                 SelectionMode = ItemsViewSelectionMode.None,
                 IsItemInvokedEnabled = false,
             })
+            .Set(view =>
+            {
+                if (entries.Count <= MeasuredRowLimit && view.Layout is not TimelineLayout)
+                    view.Layout = new TimelineLayout();
+                else if (entries.Count > MeasuredRowLimit && view.Layout is TimelineLayout)
+                    view.Layout = new StackLayout();
+                WheelScrolling.Enable(view);
+            })
             .Resources(r => r
                 .Set("ItemContainerPointerOverBackground", "transparent")
                 .Set("ItemContainerPressedBackground", "transparent"))
             .Padding(horizontalPadding, 16, horizontalPadding, 24)
             .AutomationId("TimelineScrollView")
             .AutomationName($"{thread.Title}, activity timeline");
+    }
+
+    // A single tall comment can move StackLayout's estimated scroll origin
+    // by several screens. Measure ordinary timelines once at their real widths.
+    private sealed partial class TimelineLayout : NonVirtualizingLayout
+    {
+        protected override Size MeasureOverride(NonVirtualizingLayoutContext context, Size availableSize)
+        {
+            var height = 0d;
+            var width = Math.Min(ColumnMaxWidth, availableSize.Width);
+            var size = new Size(width, double.PositiveInfinity);
+            foreach (var child in context.Children)
+            {
+                child.Measure(size);
+                height += child.DesiredSize.Height;
+            }
+            return new Size(width, height);
+        }
+
+        protected override Size ArrangeOverride(NonVirtualizingLayoutContext context, Size finalSize)
+        {
+            var y = 0d;
+            foreach (var child in context.Children)
+            {
+                child.Arrange(new Rect(0, y, finalSize.Width, child.DesiredSize.Height));
+                y += child.DesiredSize.Height;
+            }
+            return finalSize;
+        }
     }
 
     private static Element DayHeader(TimelineEntry.Day day) =>

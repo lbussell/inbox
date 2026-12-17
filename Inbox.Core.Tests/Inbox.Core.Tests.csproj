@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\Inbox.Core\Inbox.Core.csproj" />
     <Compile Include="..\Inbox\State\InboxSelectors.cs" Link="InboxSelectors.cs" />
+    <Compile Include="..\Inbox\UI\Shared\WheelDistance.cs" Link="WheelDistance.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
     <PackageReference Include="MSTest.TestAdapter" Version="4.0.2" />
     <PackageReference Include="MSTest.TestFramework" Version="4.0.2" />
