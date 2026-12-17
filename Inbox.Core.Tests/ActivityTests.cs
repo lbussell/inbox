@@ -37,13 +37,14 @@ public sealed class ActivityTests
     }
 
     [TestMethod]
-    [DataRow(ActivityKind.Comment, "sam", "sam: Ready to merge")]
-    [DataRow(ActivityKind.Comment, null, "Ready to merge")]
-    [DataRow(ActivityKind.Commit, "sam", "sam committed “Ready to merge”")]
-    [DataRow(ActivityKind.Review, "sam", "sam approved with 2 comments\nReady to merge")]
-    public void SidebarMessageIdentifiesTheSenderOnce(ActivityKind kind, string? actor, string expected)
+    [DataRow(ActivityKind.Comment, "sam", 0, "sam: Ready to merge")]
+    [DataRow(ActivityKind.Comment, null, 0, "Ready to merge")]
+    [DataRow(ActivityKind.Commit, "sam", 0, "sam committed “Ready to merge”")]
+    [DataRow(ActivityKind.Review, "sam", 0, "sam approved: Ready to merge")]
+    [DataRow(ActivityKind.Review, "sam", 2, "sam approved with 2 comments: Ready to merge")]
+    public void SidebarMessageIdentifiesTheSenderOnce(ActivityKind kind, string? actor, int comments, string expected)
     {
-        var latest = new ActivitySummary(kind, Now, actor, "APPROVED", 2, "Ready to merge");
+        var latest = new ActivitySummary(kind, Now, actor, "APPROVED", comments, "Ready to merge");
         var details = new SubjectDetails(SubjectState.Open, "amy", false, CheckStatus.None, 0, [], null, LatestActivity: latest);
         var row = (Pull with { Details = details }).WithActivitySince(null);
         Assert.AreEqual(expected, row.FormatPreview(latest.Message));

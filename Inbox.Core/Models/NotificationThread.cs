@@ -99,7 +99,7 @@ public sealed record NotificationThread(
             ActivityKind.Comment when !string.IsNullOrWhiteSpace(latest.Actor) => $"{latest.Actor}: {message}",
             ActivityKind.Comment => message,
             ActivityKind.Commit => $"{label} “{message}”",
-            _ => $"{label}\n{message}",
+            _ => $"{label}: {message}",
         };
         return context == null ? content : $"{context}\n{content}";
     }

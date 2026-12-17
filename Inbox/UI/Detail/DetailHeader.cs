@@ -144,9 +144,9 @@ internal static class DetailHeader
         var text = FlexRow(
             GitHubLinks.Metadata(name, info?.AuthorUrl, $"Open {name} on GitHub", onError, strong: true)
                 .AutomationId("DetailAuthor"),
-            InboxTheme.SecondaryBody($"opened {RelativeTime.FormatAge(created, now)}")
+            GitHubLinks.Caption($"opened {RelativeTime.FormatAge(created, now)}")
                 .TextWrapping(TextWrapping.Wrap).ToolTip(date).AutomationId("DetailOpened"))
-            with { Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Center, ColumnGap = 4 };
+            with { Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Baseline, ColumnGap = 4 };
         return Grid(columns: [GridSize.Auto, GridSize.Star(1)], rows: [GridSize.Auto],
             GitHubLinks.Avatar(name, info?.AvatarUrl, 24, info?.AuthorUrl, onError)
                 .VAlign(VerticalAlignment.Center).Margin(0, 0, 8, 0).Grid(0, 0),

@@ -12,7 +12,7 @@ namespace Inbox.UI.Shared;
 
 internal static class Octicons
 {
-    private static readonly Dictionary<(string Name, Color Color), SvgImageSource> Sources = [];
+    private static readonly Dictionary<(string Name, Color Color, double Size), SvgImageSource> Sources = [];
 
     public static Element Subject(NotificationThread thread, double size = 16, bool onState = false)
     {
@@ -42,15 +42,15 @@ internal static class Octicons
             ActivityKind.Review when activity.ReviewState == "APPROVED" => ("check-circle", InboxTheme.Open),
             ActivityKind.Review when activity.ReviewState == "CHANGES_REQUESTED" => ("x-circle", InboxTheme.Closed),
             ActivityKind.Opened => (thread.Kind == ThreadKind.Issue ? "issue-opened" : "git-pull-request", InboxTheme.Open),
-            ActivityKind.Commit => ("git-commit", Theme.PrimaryText),
+            ActivityKind.Commit => ("git-commit", InboxTheme.Muted),
             ActivityKind.Merged => ("git-merge", InboxTheme.Merged),
-            ActivityKind.Draft => ("git-pull-request-draft", Theme.PrimaryText),
+            ActivityKind.Draft => ("git-pull-request-draft", InboxTheme.Muted),
             ActivityKind.Ready => ("git-pull-request", InboxTheme.Open),
             ActivityKind.Closed when thread.Kind == ThreadKind.PullRequest => ("git-pull-request-closed", InboxTheme.Closed),
-            ActivityKind.Closed when thread.State is SubjectState.NotPlanned or SubjectState.Duplicate => ("skip", Theme.PrimaryText),
+            ActivityKind.Closed when thread.State is SubjectState.NotPlanned or SubjectState.Duplicate => ("skip", InboxTheme.Muted),
             ActivityKind.Closed => ("issue-closed", InboxTheme.Merged),
             ActivityKind.Reopened => (thread.Kind == ThreadKind.Issue ? "issue-reopened" : "git-pull-request", InboxTheme.Open),
-            _ => ("comment", Theme.PrimaryText),
+            _ => ("comment", InboxTheme.Muted),
         };
         return Build(icon, color, size);
     }
@@ -64,7 +64,7 @@ internal static class Octicons
         Border(Empty()).Size(size, size)
             .Set(image =>
             {
-                image.Tag = (name, color);
+                image.Tag = (name, color, size);
                 SetSource(image, null);
             })
             .OnMount(image => image.ActualThemeChanged += SetSource)
@@ -73,23 +73,25 @@ internal static class Octicons
 
     private static void SetSource(FrameworkElement element, object? _)
     {
-        if (element is not Microsoft.UI.Xaml.Controls.Border image || image.Tag is not (string name, ThemeRef tint))
+        if (element is not Microsoft.UI.Xaml.Controls.Border image || image.Tag is not (string name, ThemeRef tint, double size))
             return;
 
         var brush = ThemeRef.Resolve(tint.ResourceKey, image.ActualTheme == ElementTheme.Dark) as SolidColorBrush;
         var color = brush?.Color ?? new Windows.UI.ViewManagement.UISettings().GetColorValue(
             Windows.UI.ViewManagement.UIColorType.Foreground);
-        if (!Sources.TryGetValue((name, color), out var source))
+        if (!Sources.TryGetValue((name, color, size), out var source))
         {
             using var resource = typeof(Octicons).Assembly.GetManifestResourceStream($"Inbox.Assets.Octicons.{name}-16.svg")!;
             using var reader = new StreamReader(resource);
             var svg = reader.ReadToEnd().Replace("<svg ", $"<svg fill=\"#{color.R:X2}{color.G:X2}{color.B:X2}\" ");
             // Turn the original Octicon along the vertical timeline rail.
             if (name == "git-commit") svg = svg.Replace("<path ", "<path transform=\"rotate(90 8 8)\" ");
-            // Render enough pixels for high-DPI monitors, even when the same
-            // brush is reused after the window changes monitors.
-            source = new SvgImageSource { RasterizePixelWidth = 64, RasterizePixelHeight = 64 };
-            Sources[(name, color)] = source;
+            // Render at twice the intended size so each pixel at 100% scale
+            // blends four samples, including on the thin vertical commit rail.
+            svg = svg.Replace("width=\"16\" height=\"16\"",
+                FormattableString.Invariant($"width=\"{size}\" height=\"{size}\""));
+            source = new SvgImageSource { RasterizePixelWidth = size * 2, RasterizePixelHeight = size * 2 };
+            Sources[(name, color, size)] = source;
             LoadSvg(source, svg);
         }
         if (image.Background is not ImageBrush existing || existing.ImageSource != source)

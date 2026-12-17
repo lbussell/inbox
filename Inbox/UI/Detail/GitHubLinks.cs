@@ -14,6 +14,15 @@ namespace Inbox.UI.Detail;
 
 internal static class GitHubLinks
 {
+    // Give links and plain text the same line box, including the hit-area inset.
+    // Cascadia's figures sit one pixel below Segoe's at body size. Transfer
+    // that inset to the bottom so the link's total height stays unchanged.
+    private static Thickness MetadataPadding(bool code) =>
+        code ? new Thickness(0, 2, 0, 4) : new Thickness(0, 3, 0, 3);
+
+    public static TextBlockElement Caption(string text) =>
+        InboxTheme.SecondaryBody(text).Padding(MetadataPadding(false));
+
     // Each link is its own content-sized control. An inline Hyperlink at the
     // end of a stretched TextBlock also responds in the empty space after it.
     public static Element Metadata(string label, Uri? target, string name, Action<string?> onError,
@@ -24,11 +33,11 @@ internal static class GitHubLinks
             var plain = strong ? Body(label).SemiBold() : Body(label);
             if (code) plain = plain.FontFamily(InboxTheme.Monospace);
             return plain.TextTrimming(TextTrimming.CharacterEllipsis).WithTrimmedToolTip()
-                .VAlign(VerticalAlignment.Center);
+                .Padding(MetadataPadding(code));
         }
 
         var link = HyperlinkButton(label, onClick: () => ThreadActions.Open(target, onError))
-            .MinHeight(24).Padding(0).BorderThickness(0)
+            .MinHeight(0).Padding(MetadataPadding(code)).BorderThickness(0)
             .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
             .Foreground(Theme.PrimaryText)
             .Resources(r => r

@@ -143,7 +143,7 @@ internal static class ActivityTimeline
         {
             GitHubLinks.Metadata(activity.Actor, activity.ActorUrl, $"Open {activity.Actor} on GitHub",
                 onError, strong: true).AutomationId($"Actor_{activity.Id}"),
-            InboxTheme.SecondaryBody(activity.ActionText).TextWrapping(TextWrapping.Wrap),
+            GitHubLinks.Caption(activity.ActionText).TextWrapping(TextWrapping.Wrap),
         };
         if (activity.Target is { Length: > 0 } target)
         {
@@ -152,9 +152,9 @@ internal static class ActivityTimeline
             parts.Add(GitHubLinks.Metadata(target, activity.Url, label, onError, code: true)
                 .AutomationId($"Target_{activity.Id}"));
         }
-        parts.Add(InboxTheme.SecondaryBody($"at {RelativeTime.FormatTimeOfDay(activity.Timestamp)}")
+        parts.Add(GitHubLinks.Caption($"at {RelativeTime.FormatTimeOfDay(activity.Timestamp)}")
             .ToolTip(date).AutomationId($"Time_{activity.Id}"));
-        var text = FlexRow(parts.ToArray()) with { Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Center, ColumnGap = 4 };
+        var text = FlexRow(parts.ToArray()) with { Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Baseline, ColumnGap = 4 };
         var hint = lastRead is { } read ? $"New since {RelativeTime.FormatFullDateTime(read)}" : "New activity";
         var marker = entry.IsNew
             ? Border(Empty()).Size(8, 8).CornerRadius(4).Background(Theme.Accent)
