@@ -20,6 +20,7 @@ internal static class InboxTheme
     public static ThemeRef Closed => Theme.Ref("GitHubClosedBrush");
     public static ThemeRef Muted => Theme.Ref("GitHubMutedBrush");
     public static ThemeRef OnState => Theme.Ref("GitHubOnStateBrush");
+    public static ThemeRef AvatarSurface => Theme.Ref("GitHubAvatarSurfaceBrush");
 
     // Reserve GitHub colors for subject states. Other surfaces use WinUI theme
     // resources, including the card, branch, timeline and selection colors.
@@ -32,6 +33,7 @@ internal static class InboxTheme
             ("GitHubClosedBrush", "#B62324", "#FF7B72", false),
             ("GitHubMutedBrush", "#424A53", "#C9D1D9", false),
             ("GitHubOnStateBrush", "#FFFFFF", "#FFFFFF", false),
+            ("GitHubAvatarSurfaceBrush", "#FFFFFF", "#FFFFFF", true),
             ("GitHubOpenStateBrush", "#1A7F37", "#1A7F37", true),
             ("GitHubClosedStateBrush", "#CF222E", "#CF222E", true),
             ("GitHubMergedStateBrush", "#7641D0", "#7641D0", true),

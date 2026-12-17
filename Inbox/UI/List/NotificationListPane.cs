@@ -86,15 +86,13 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         }
         var dates = DateRangePicker.Menu(p.Range, snapshot.PendingMoves == 0, ApplyRange, () => setEditing(true));
         var filters = ThreadFilterBar.Build(repositories, p.Filters, p.TextScale, p.Actions.SetFilters,
-            p.Actions.LoadRepositories, p.Range, dates, ClearFilters);
+            p.Range, dates, ClearFilters);
         var toolbar = new List<Element> { header, filters };
         if (editing && snapshot.PendingMoves == 0)
             toolbar.Add(Component<CustomDates, CustomDatesProps>(
                 new CustomDatesProps(p.Range, DateOnly.FromDateTime(p.Now.LocalDateTime), ApplyRange, () => setEditing(false))));
         if (p.Section == InboxSection.Read || snapshot.PendingMoves > 1)
             toolbar.Add(BulkAction(p));
-        else if (p.CheckingMatches && p.List.Rows.Count > 0)
-            toolbar.Add(InboxTheme.SecondaryBody("Checking matches…"));
         var controls = VStack(6, toolbar.ToArray()).Padding(16, 6, 16, 10);
 
         var message = p.ActionError ?? snapshot.RefreshError;
@@ -121,7 +119,7 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         var snapshot = p.Snapshot;
         if (snapshot.PendingMoves > 1)
             return HStack(8,
-                InboxTheme.SecondaryBody($"Moving to Done · {snapshot.PendingMoves:N0} left").VAlign(VerticalAlignment.Center),
+                InboxTheme.SecondaryBody($"Moving to Done ({snapshot.PendingMoves:N0} left)").VAlign(VerticalAlignment.Center),
                 Button("Stop", p.Actions.CancelMoves).SubtleButton().AutomationName("Stop moving notifications to Done"))
                 .HAlign(HorizontalAlignment.Right);
 
@@ -145,11 +143,8 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
     {
         if (p.List.Rows.Count > 0)
             return Component<ThreadList, ThreadListProps>(new ThreadListProps(
-                p.List, p.SelectedThreadId, p.IsNarrowLayout,
-                p.List.HasMoreGroups ||
-                    (p.Snapshot.HasEarlier && !p.Snapshot.IsRefreshing && p.Snapshot.RefreshError == null),
-                p.Now, p.ListRef, p.Actions))
-                .WithKey(p.Section.ToString());
+                p.List, p.Filters, p.SelectedThreadId, p.IsNarrowLayout, p.TextScale, p.Now, p.ListRef, p.Actions))
+                .WithKey($"{p.Section}-{p.Range}");
 
         if (p.Snapshot.RefreshError != null && p.Snapshot.Threads.Count == 0)
             return Button("Retry", onClick: null).Command(p.RefreshCommand).AccentButton()

@@ -32,7 +32,7 @@ internal static class Octicons
             _ => ("issue-opened", InboxTheme.Muted),
         };
         var locked = thread.Details?.IsLocked == true ? ", locked" : "";
-        return Build(icon, onState ? InboxTheme.OnState : color, size).ToolTip($"{thread.KindLabel} · {thread.StateLabel}{locked}");
+        return Build(icon, onState ? InboxTheme.OnState : color, size).ToolTip($"{thread.KindLabel}, {thread.StateLabel}{locked}");
     }
 
     public static Element Event(ActivityEvent activity, NotificationThread thread, double size)
@@ -84,6 +84,8 @@ internal static class Octicons
             using var resource = typeof(Octicons).Assembly.GetManifestResourceStream($"Inbox.Assets.Octicons.{name}-16.svg")!;
             using var reader = new StreamReader(resource);
             var svg = reader.ReadToEnd().Replace("<svg ", $"<svg fill=\"#{color.R:X2}{color.G:X2}{color.B:X2}\" ");
+            // Turn the original Octicon along the vertical timeline rail.
+            if (name == "git-commit") svg = svg.Replace("<path ", "<path transform=\"rotate(90 8 8)\" ");
             // Render enough pixels for high-DPI monitors, even when the same
             // brush is reused after the window changes monitors.
             source = new SvgImageSource { RasterizePixelWidth = 64, RasterizePixelHeight = 64 };

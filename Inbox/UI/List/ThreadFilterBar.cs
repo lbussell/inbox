@@ -14,7 +14,7 @@ internal static class ThreadFilterBar
         "Review requested", "Participating"];
 
     public static Element Build(string[] repositories, ThreadFilters filters, double scale, Action<ThreadFilters> change,
-        Action includeEarlier, NotificationRange range, MenuFlyoutItemBase dates, Action clear)
+        NotificationRange range, MenuFlyoutItemBase dates, Action clear)
     {
         var selected = Array.FindIndex(repositories,
             name => name.Equals(filters.Repository, StringComparison.OrdinalIgnoreCase));
@@ -24,7 +24,6 @@ internal static class ThreadFilterBar
                 var value = i == 0 ? null : repositories[i];
                 if (value != filters.Repository) change(filters with { Repository = value });
             })
-            .DropDownOpened(includeEarlier)
             .HAlign(HorizontalAlignment.Stretch)
             .AutomationId("RepositoryFilter")
             .AutomationName("Filter by repository")
@@ -52,7 +51,7 @@ internal static class ThreadFilterBar
         if (filters.Kind != null) labels.Add(filters.Kind == ThreadKind.Issue ? "Issues" : "Pull requests");
         if (filters.Status != StatusFilter.Any) labels.Add(StatusNames[(int)filters.Status]);
         if (filters.Reason != ReasonFilter.Any) labels.Add(ReasonNames[(int)filters.Reason]);
-        var summary = string.Join(" · ", labels);
+        var summary = string.Join(", ", labels);
         var active = labels.Count + (range == default ? 0 : 1);
 
         var filter = Button(HStack(6,
@@ -64,7 +63,7 @@ internal static class ThreadFilterBar
             .MinWidth(36)
             .MinHeight(32)
             .AutomationName($"Filter by type, state, reason, or date updated. {range.Label}")
-            .ToolTip($"Filter by type, state, reason, or date updated · {range.Label}")
+            .ToolTip($"Filter by type, state, reason, or date updated\n{range.Label}")
             .AutomationId("BtnFilters");
 
         var bar = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],

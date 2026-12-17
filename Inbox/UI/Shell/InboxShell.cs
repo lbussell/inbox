@@ -11,6 +11,7 @@ using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
+using System.Globalization;
 using Windows.System;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -36,7 +37,8 @@ internal sealed partial class InboxShell : InboxComponent
         var (ui, update) = UseReducer(new InboxUiState());
         var (filters, setFilters) = UseState(ThreadFilters.Empty);
         var (error, reportError) = UseState<string?>(null);
-        var (snapshot, refresh, lifetime) = UseInboxData(service, ui.Range);
+        var today = DateOnly.FromDateTime(now.LocalDateTime);
+        var (snapshot, refresh, lifetime) = UseInboxData(service, ui.Range, today);
         var batch = UseRef<CancellationTokenSource?>(null);
 
         var searchRef = this.UseElementRef<AutoSuggestBox>();
@@ -46,41 +48,42 @@ internal sealed partial class InboxShell : InboxComponent
         windowRef.Current = currentWindow;
         var matches = UseMemo(() => ThreadSearch.Filter(snapshot.Threads, ui.Section, filters),
             snapshot.Threads, ui.Section, filters);
-        var showMatches = filters.IsActive || ui.Section == InboxSection.Read;
-        var groupLimit = showMatches ? int.MaxValue : ui.GroupLimit;
-        var list = UseMemo(() => InboxSelectors.Group(matches, now, ui.Collapsed, groupLimit),
-            matches, now.Date, ui.Collapsed, groupLimit);
+        var firstDay = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        var pending = UseFilterDetails(service, snapshot, ui.Section, filters, lifetime, ui.Range, today, firstDay);
+        var checking = pending != DateGroup.None;
+        if (!snapshot.CoversRange && snapshot.RefreshError == null)
+            pending |= ThreadGroup.Pending(ui.Range, today, firstDay, snapshot.IndexedFrom);
+        var list = UseMemo(() => InboxSelectors.Group(matches, now, ui.Collapsed, pending),
+            matches, now.Date, ui.Collapsed, pending);
         var visible = list.Visible;
-        var selected = InboxSelectors.Select(visible, ui.SelectedThreadId);
+        // Collapsing a date is a list operation. Do not swap out an open
+        // conversation or scroll to a different one just to force a selection.
+        var selected = matches.FirstOrDefault(t => t.Id == ui.SelectedThreadId) ?? visible.FirstOrDefault();
         var canGoBack = !wide && ui.NarrowShowDetail && selected != null;
         var backRef = UseRef(false);
         backRef.Current = canGoBack;
 
-        var loadDetails = UseStableCallback<IReadOnlyList<NotificationThread>>(async rows =>
+        async Task LoadDetails(IReadOnlyList<NotificationThread> rows)
         {
             try { await service.EnsureDetailsAsync(rows, lifetime); }
             catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
             catch (Exception e) { reportError(e.Message); }
-        });
+        }
 
-        // Keep the summaries cached for filters separate from the groups the
-        // reader has reached. Skip dates with no items in the current section.
-        var needsAll = showMatches || ui.IncludeAllRepositories;
+        // Complete the bounded title index after the newest group. Date headers
+        // and repository choices must not depend on the user's scroll position.
         UseEffect(() =>
         {
-            if (snapshot.HasEarlier && !snapshot.IsRefreshing && snapshot.RefreshError == null &&
-                (needsAll || list.GroupCount < groupLimit))
+            if (snapshot.HasEarlier && !snapshot.IsRefreshing && snapshot.RefreshError == null)
                 _ = LoadEarlier();
 
             async Task LoadEarlier()
             {
-                try { await service.LoadEarlierAsync(needsAll, lifetime); }
+                try { await service.LoadEarlierAsync(true, lifetime); }
                 catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
                 catch (Exception e) { reportError(e.Message); }
             }
-        }, snapshot.HasEarlier, snapshot.IsRefreshing, snapshot.RefreshError != null, needsAll, list.GroupCount, groupLimit, lifetime);
-
-        var checking = UseFilterDetails(service, snapshot, ui.Section, filters, lifetime);
+        }, snapshot.HasEarlier, snapshot.IsRefreshing, snapshot.RefreshError != null, lifetime);
 
         // Keep the current conversation in view when a new notification sorts above it.
         UseEffect(() =>
@@ -105,7 +108,7 @@ internal sealed partial class InboxShell : InboxComponent
         var changeFilters = UseStableCallback<ThreadFilters>(next =>
         {
             setFilters(next);
-            update(s => s with { Collapsed = DateGroup.None, GroupLimit = 1 });
+            update(s => s with { Collapsed = DateGroup.None });
         });
         var onSearch = UseStableCallback<string>(q => changeFilters(filters with { Query = q }));
         var select = UseStableCallback<string>(id =>
@@ -163,23 +166,20 @@ internal sealed partial class InboxShell : InboxComponent
             SelectThread: select,
             SetSection: section => update(s => s with
             {
-                Section = section, NarrowShowDetail = false, Collapsed = DateGroup.None, GroupLimit = 1,
+                Section = section, NarrowShowDetail = false, Collapsed = DateGroup.None,
             }),
             SetFilters: changeFilters,
             SetRange: range => update(s => s with
             {
                 Range = range, Collapsed = DateGroup.None, SelectedThreadId = null, NarrowShowDetail = false,
-                GroupLimit = 1, IncludeAllRepositories = false,
             }),
             ToggleGroup: group => update(s => s with { Collapsed = s.Collapsed ^ group }),
-            ShowEarlier: () => update(s => s with { GroupLimit = s.GroupLimit + 1 }),
-            LoadRepositories: () => update(s => s with { IncludeAllRepositories = true }),
-            LoadDetails: loadDetails,
+            LoadDetails: LoadDetails,
             Move: move,
             MoveAllToDone: moveAll,
             CancelMoves: () => batch.Current?.Cancel(),
             SetSortOrder: setSortOrder,
-            ReportError: reportError));
+            ReportError: reportError), service, lifetime);
 
         var cycle = UseStableCallback<bool>(reverse =>
         {

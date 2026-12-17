@@ -124,7 +124,7 @@ internal static class DetailHeader
             SubjectState.Unknown => thread.NeedsDetails ? "Loading…" : "Unavailable",
             _ => thread.StateLabel,
         };
-        var locked = thread.Details?.IsLocked == true ? " · Locked" : "";
+        var locked = thread.Details?.IsLocked == true ? ", locked" : "";
         return Border(HStack(6, Octicons.Subject(thread, 16, onState: true).VAlign(VerticalAlignment.Center),
                 Body(label).SemiBold().Foreground(InboxTheme.OnState).VAlign(VerticalAlignment.Center)))
             .Padding(12, 4).MinHeight(32).CornerRadius(16).Background(Theme.Ref(background))

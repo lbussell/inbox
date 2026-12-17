@@ -11,8 +11,6 @@ internal sealed record InboxUiState(
     InboxSection Section = InboxSection.Inbox,
     NotificationRange Range = default,
     DateGroup Collapsed = DateGroup.None,
-    int GroupLimit = 1,
-    bool IncludeAllRepositories = false,
     string? SelectedThreadId = null,
     bool NarrowShowDetail = false,
     bool NarrowSearchOpen = false);
@@ -23,9 +21,7 @@ internal sealed record InboxActions(
     Action<ThreadFilters> SetFilters,
     Action<NotificationRange> SetRange,
     Action<DateGroup> ToggleGroup,
-    Action ShowEarlier,
-    Action LoadRepositories,
-    Action<IReadOnlyList<NotificationThread>> LoadDetails,
+    Func<IReadOnlyList<NotificationThread>, Task> LoadDetails,
     Action<NotificationThread, InboxSection> Move,
     Action MoveAllToDone,
     Action CancelMoves,
@@ -58,11 +54,15 @@ internal abstract class InboxComponent : Component
     }
 
     protected (InboxSnapshot Snapshot, Action Refresh, CancellationToken Lifetime) UseInboxData(
-        INotificationService service, NotificationRange range)
+        INotificationService service, NotificationRange selection, DateOnly today)
     {
+        var index = UseRef(selection);
+        var range = InboxSelectors.IndexFor(index.Current, selection, today);
+        index.Current = range;
         var lifetime = UseMemo(() => new CancellationTokenSource(), service, range);
         var token = lifetime.Token;
-        var (snapshot, setSnapshot) = UseState(service.Snapshot, threadSafe: true);
+        var (state, publish) = UseState((Range: range, Snapshot: service.Snapshot));
+        var snapshot = state.Range == range ? state.Snapshot : InboxSnapshot.Empty;
         var queue = DispatcherQueue.GetForCurrentThread();
 
         async Task Load(bool incremental)
@@ -76,7 +76,19 @@ internal abstract class InboxComponent : Component
 
         UseEffect(() =>
         {
-            void OnChanged() => setSnapshot(service.Snapshot);
+            // REST, sidebar batches, and conversations finish on different
+            // threads. Read the newest snapshot on the UI queue once per burst.
+            // A callback queued for a previous date range must never undo it.
+            var queued = 0;
+            void OnChanged()
+            {
+                if (Interlocked.Exchange(ref queued, 1) != 0) return;
+                queue.TryEnqueue(() =>
+                {
+                    Interlocked.Exchange(ref queued, 0);
+                    if (!token.IsCancellationRequested) publish((range, service.Snapshot));
+                });
+            }
             service.Changed += OnChanged;
             _ = Load(incremental: false);
             return () =>
@@ -101,17 +113,22 @@ internal abstract class InboxComponent : Component
             return () => timer.Stop();
         }, snapshot.IsRefreshing, snapshot.PollInterval, range);
 
-        return (snapshot, UseStableCallback(() => _ = Load(incremental: false)), token);
+        var threads = UseMemo(() => selection == range ? snapshot.Threads :
+            InboxSelectors.WithinDates(snapshot.Threads, selection, today), selection, range, snapshot.Threads, today);
+        var view = selection == range ? snapshot : snapshot with { Threads = threads };
+        return (view, UseStableCallback(() => _ = Load(incremental: false)), token);
     }
 
-    protected bool UseFilterDetails(INotificationService service, InboxSnapshot snapshot, InboxSection section,
-        ThreadFilters filters, CancellationToken lifetime)
+    protected DateGroup UseFilterDetails(INotificationService service, InboxSnapshot snapshot, InboxSection section,
+        ThreadFilters filters, CancellationToken lifetime, NotificationRange range, DateOnly today, DayOfWeek firstDayOfWeek)
     {
         // Derive the wait from the actual candidates. This also disables a
         // filtered bulk action during the debounce, before the first request.
-        var waiting = UseMemo(() => snapshot.CoversRange && filters.NeedsDetails &&
-            filters.DetailCandidates(snapshot.Threads, section).Any(t => t.NeedsDetails),
-            filters, section, snapshot.CoversRange, snapshot.Threads);
+        var candidates = UseMemo(() => filters.DetailCandidates(snapshot.Threads, section),
+            filters, section, snapshot.Threads);
+        var pending = UseMemo(() => ThreadGroup.AwaitingDetails(candidates, today, firstDayOfWeek, TimeZoneInfo.Local),
+            candidates, today, firstDayOfWeek);
+        var waiting = snapshot.CoversRange && pending != DateGroup.None;
         UseEffect(() =>
         {
             if (!waiting || snapshot.IsRefreshing)
@@ -133,13 +150,13 @@ internal abstract class InboxComponent : Component
                     // A typed author or state filter is the only reason to
                     // resolve offscreen metadata. Restrict it to possible hits.
                     await Task.Delay(250, token);
-                    var candidates = filters.DetailCandidates(service.Snapshot.Threads, section);
                     await service.EnsureDetailsAsync(candidates, token);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             }
-        }, filters, section, waiting, snapshot.IsRefreshing, lifetime);
-        return waiting;
+        }, filters, section, range, waiting, snapshot.IsRefreshing, lifetime);
+        // A failed index has no more pages coming until retry.
+        return !snapshot.CoversRange && snapshot.RefreshError != null ? DateGroup.None : pending;
     }
 
     protected (T Value, Action<T> SetValue) UseSetting<T>(ISettingsStore store, string key, T fallback)

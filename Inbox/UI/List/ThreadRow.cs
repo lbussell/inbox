@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Inbox.Models;
 using Inbox.State;
 using Inbox.UI.Shared;
@@ -12,36 +13,40 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.List;
 
-internal sealed record ThreadRowProps(NotificationThread Thread, DateTimeOffset Now, InboxActions Actions, string Summary);
+internal sealed record ThreadRowProps(NotificationThread Thread, DateTimeOffset Now, double TextScale,
+    InboxActions Actions, string Summary);
 
 internal sealed class ThreadRow : Component<ThreadRowProps>
 {
+    // Flexible spacers around the metadata, title and preview.
+    private static readonly GridSize[] Tracks = [GridSize.Star(1), GridSize.Auto, GridSize.Star(1),
+        GridSize.Auto, GridSize.Star(1), GridSize.Auto, GridSize.Star(1)];
+
     // Markdig's default alert renderer adds an HTML heading and an SVG, even
     // to plain text. The preview only needs the message inside the alert.
     private static readonly MarkdownPipeline PreviewPipeline =
         new MarkdownPipelineBuilder().UseAlertBlocks((_, _) => { }).Build();
+    private static readonly Regex HtmlMarkup = new(
+        @"<!--.*?(?:-->|$)|</?(?:a|b|br|code|details|div|em|h[1-6]|i|img|li|ol|p|pre|samp|span|strong|summary|table|tbody|td|th|tr|ul)\b[^>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
 
-    // Reactor copies the template root's accessible name to the focusable ListViewItem.
-    public static Element Build(NotificationThread thread, DateTimeOffset now, InboxActions actions)
+    public static Element Build(NotificationThread thread, DateTimeOffset now, double textScale, InboxActions actions)
     {
         var summary = Preview(thread);
-        return Border(Component<ThreadRow, ThreadRowProps>(new ThreadRowProps(thread, now, actions, summary)))
+        return Border(Component<ThreadRow, ThreadRowProps>(new ThreadRowProps(thread, now, textScale, actions, summary)))
             .WithContextFlyout(MenuItems(ThreadActions.BuildMenu(thread, actions)))
             .AutomationId($"Thread_{thread.Id}")
             .AutomationName(AccessibleName(thread, now, summary))
-            .Set(row => row.DispatcherQueue.TryEnqueue(() => AttachMenuToContainer(row)))
             .WithKey(thread.Id);
     }
 
     private static string Preview(NotificationThread thread)
     {
-        if (thread.Preview is not { } latest) return thread.Summary;
-        var label = thread.Summary == latest.Label ? thread.Summary : $"{thread.Summary} · {latest.Label}";
-        if (string.IsNullOrWhiteSpace(latest.Message)) return label;
-        var message = latest.Message;
-        var plain = latest.Kind == ActivityKind.Commit ? message : Markdown.ToPlainText(message, PreviewPipeline);
+        if (thread.Preview is not { Message: { Length: > 0 } message } latest) return thread.FormatPreview(null);
+        var plain = latest.Kind == ActivityKind.Commit ? message :
+            Markdown.ToPlainText(HtmlMarkup.Replace(message, " "), PreviewPipeline);
         var text = string.Join(' ', plain.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
-        return text.Length == 0 ? label : $"{label} · {text}";
+        return thread.FormatPreview(text);
     }
 
     public override Element Render()
@@ -109,23 +114,25 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .MaxLines(2)
             .WithTrimmedToolTip()
             .Margin(0, 4, 0, 0);
-
+        // Keep the same footprint from the REST title through to the complete
+        // preview. Share space from any unused lines between the four gaps.
         var content = Grid(
             columns: [GridSize.Px(28), GridSize.Star(1)],
-            rows: [GridSize.Auto, GridSize.Auto, GridSize.Auto],
+            rows: Tracks,
             Octicons.Subject(thread, 20)
                 .HAlign(HorizontalAlignment.Left)
                 .VAlign(VerticalAlignment.Top)
-                .Grid(0, 0, rowSpan: 3),
-            metadata.Grid(0, 1),
-            title.Grid(1, 1),
-            summary.Grid(2, 1));
+                .Grid(1, 0),
+            metadata.Grid(1, 1),
+            title.Grid(3, 1),
+            summary.Grid(5, 1))
+            .MinHeight((unread ? 5 : 4) * 20 * Props.TextScale + 8);
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
             // WinUI's ListViewItem contributes 12 on the left and 8 on
             // the right inside the selection backplate.
-            .Padding(0, 14, 4, 14)
+            .Padding(0, 10, 4, 10)
             .HAlign(HorizontalAlignment.Stretch)
             .OnPointerEntered((_, _) => setHovered(true))
             .OnPointerExited((_, _) => setHovered(false))
@@ -147,18 +154,6 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             summary = summary[failure.Length..];
         }
         if (summary.Length > 0) text.Inlines.Add(new Run { Text = summary });
-    }
-
-    // Shift+F10 targets the container, which is assigned after the template mounts.
-    private static void AttachMenuToContainer(FrameworkElement row)
-    {
-        for (DependencyObject? parent = VisualTreeHelper.GetParent(row); parent != null;
-             parent = VisualTreeHelper.GetParent(parent))
-        {
-            if (parent is not ListViewItem item) continue;
-            item.ContextFlyout = row.ContextFlyout;
-            return;
-        }
     }
 
     private static string AccessibleName(NotificationThread thread, DateTimeOffset now, string summary) =>

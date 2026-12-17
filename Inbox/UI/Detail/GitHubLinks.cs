@@ -5,6 +5,8 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI.Text;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -67,16 +69,50 @@ internal static class GitHubLinks
 
     public static Element Avatar(string actor, Uri? avatar, double size, Uri? profile, Action<string?> onError)
     {
-        var picture = (PersonPicture() with { DisplayName = actor, ProfilePicture = avatar?.AbsoluteUri })
+        // Transparent GitHub avatars need an opaque surface, especially in dark
+        // mode. PersonPicture draws initials behind transparent image pixels.
+        var radius = size / 2;
+        var face = Component<AvatarFace, (string, Uri?, double)>((actor, avatar, size));
+        var picture = Grid(columns: [GridSize.Star(1)], rows: [GridSize.Star(1)],
+                face.Grid(0, 0),
+                Border(Empty()).CornerRadius(radius).WithBorder(Theme.SecondaryText, 1).Grid(0, 0))
             .Size(size, size).AccessibilityHidden();
         if (profile == null) return picture;
         // The adjacent name supplies the keyboard link to the same profile.
         return Button(picture, () => ThreadActions.Open(profile, onError))
-            .SubtleButton().Padding(0).BorderThickness(0).CornerRadius(size / 2)
+            .SubtleButton().Padding(0).BorderThickness(0).CornerRadius(radius)
             .MinWidth(0).MinHeight(0).Size(size, size).IsTabStop(false)
-            .OnPointerEntered((button, _) => ((Button)button).Opacity = 0.75)
-            .OnPointerExited((button, _) => ((Button)button).Opacity = 1)
-            .OnPointerCanceled((button, _) => ((Button)button).Opacity = 1)
+            .OnPointerEntered((button, _) => HighlightAvatar(button, true))
+            .OnPointerExited((button, _) => HighlightAvatar(button, false))
+            .OnPointerCanceled((button, _) => HighlightAvatar(button, false))
             .AutomationName($"Open {actor} on GitHub").ToolTip(profile.AbsoluteUri);
+    }
+
+    private static void HighlightAvatar(object sender, bool hovered)
+    {
+        if (sender is Button { Content: Grid grid } && grid.Children.LastOrDefault() is Border ring)
+            ring.BorderThickness = new Thickness(hovered ? 2 : 1);
+    }
+}
+
+internal sealed class AvatarFace : Component<(string Actor, Uri? Avatar, double Size)>
+{
+    public override Element Render()
+    {
+        var (actor, avatar, size) = Props;
+        var (failed, setFailed) = UseState<Uri?>(null);
+        var brush = UseMemo(() => avatar == null ? null :
+            new ImageBrush { ImageSource = new BitmapImage(avatar), Stretch = Stretch.UniformToFill }, avatar);
+        UseEffect(() =>
+        {
+            if (brush == null) return () => { };
+            void Failed(object sender, ExceptionRoutedEventArgs args) => setFailed(avatar);
+            brush.ImageFailed += Failed;
+            return () => brush.ImageFailed -= Failed;
+        }, brush);
+        if (brush == null || failed == avatar)
+            return (PersonPicture() with { DisplayName = actor }).Size(size, size);
+        return Border(Border(Empty()).CornerRadius(size / 2).Background(brush))
+            .Background(InboxTheme.AvatarSurface).CornerRadius(size / 2).Size(size, size);
     }
 }
