@@ -125,13 +125,22 @@ internal static class DetailHeader
             _ => thread.StateLabel,
         };
         var locked = thread.Details?.IsLocked == true ? ", locked" : "";
-        return Border(HStack(6, Octicons.Subject(thread, 16, onState: true).VAlign(VerticalAlignment.Center),
+        const double iconSize = 16;
+        const double minHeight = 32;
+        static Thickness PillPadding(double radius) => new(radius - iconSize / 2, 4, 12, 4);
+        return Border(HStack(6, Octicons.Subject(thread, iconSize, onState: true).VAlign(VerticalAlignment.Center),
                 Body(label).SemiBold().Foreground(InboxTheme.OnState).VAlign(VerticalAlignment.Center)))
-            .Padding(12, 4).MinHeight(32).CornerRadius(16).Background(Theme.Ref(background))
-            // A radius larger than half the height stretches the ends into
-            // ellipses in WinUI. Keep the caps circular at every text scale.
+            .Padding(PillPadding(minHeight / 2)).MinHeight(minHeight)
+            .CornerRadius(minHeight / 2).Background(Theme.Ref(background))
+            // Center the icon in the left semicircle as text scaling changes the pill height.
             .OnSizeChanged((sender, args) =>
-                ((Border)sender).CornerRadius = new CornerRadius(args.NewSize.Height / 2))
+            {
+                if (args.NewSize.Height == args.PreviousSize.Height) return;
+                var pill = (Border)sender;
+                var radius = Math.Max(minHeight, args.NewSize.Height) / 2;
+                pill.CornerRadius = new CornerRadius(radius);
+                pill.Padding = PillPadding(radius);
+            })
             .VAlign(VerticalAlignment.Center)
             .AutomationId("DetailState").AutomationName(thread.StateLabel + locked).ToolTip(thread.StateLabel + locked);
     }
