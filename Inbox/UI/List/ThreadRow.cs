@@ -18,10 +18,6 @@ internal sealed record ThreadRowProps(NotificationThread Thread, DateTimeOffset 
 
 internal sealed class ThreadRow : Component<ThreadRowProps>
 {
-    // Flexible spacers around the metadata, title and preview.
-    private static readonly GridSize[] Tracks = [GridSize.Star(1), GridSize.Auto, GridSize.Star(1),
-        GridSize.Auto, GridSize.Star(1), GridSize.Auto, GridSize.Star(1)];
-
     // Markdig's default alert renderer adds an HTML heading and an SVG, even
     // to plain text. The preview only needs the message inside the alert.
     private static readonly MarkdownPipeline PreviewPipeline =
@@ -65,11 +61,13 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
                     Body("Mark as read").VAlign(VerticalAlignment.Center)),
                 () => Props.Actions.Move(thread, InboxSection.Read))
             .SubtleButton()
-            .MinHeight(28)
-            .Padding(8, 3)
-            .Margin(0, -4, -4, -4)
+            .MinHeight(26)
+            .Padding(8, 2)
+            // The text starts 8 DIPs below the backplate and ends 12 from
+            // its right edge. Inset the button by 6 on both sides.
+            .Margin(0, -2, -6, -2)
             .HAlign(HorizontalAlignment.Right)
-            .VAlign(VerticalAlignment.Center)
+            .VAlign(VerticalAlignment.Top)
             .IsTabStop(false)
             .AutomationId($"Read_{thread.Id}")
             .AutomationName("Mark as read")
@@ -90,10 +88,9 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             rows: [GridSize.Auto],
             (thread.IsNewThread ? InboxTheme.NewLabel().Margin(0, 0, 8, 0) : Empty()).Grid(0, 0),
             reference.Margin(0, 0, 8, 0).Grid(0, 1),
-            Border(hovered && unread ? read : time).MinHeight(20).Grid(0, 2));
+            Border(hovered && unread ? read : time).MinHeight(20 * Props.TextScale + 2).Grid(0, 2));
 
         var title = Body(thread.Title)
-            .Margin(0, 4, 0, 0)
             .TextWrapping(TextWrapping.Wrap)
             .TextTrimming(TextTrimming.CharacterEllipsis)
             .MaxLines(2)
@@ -112,21 +109,19 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .TextWrapping(TextWrapping.Wrap)
             .TextTrimming(TextTrimming.CharacterEllipsis)
             .MaxLines(2)
-            .WithTrimmedToolTip()
-            .Margin(0, 4, 0, 0);
-        // Keep the same footprint from the REST title through to the complete
-        // preview. Share space from any unused lines between the four gaps.
+            .WithTrimmedToolTip();
+
+        // Let the text measure naturally. Neither the icon nor unused lines
+        // in a short preview should affect the spacing between text blocks.
         var content = Grid(
             columns: [GridSize.Px(28), GridSize.Star(1)],
-            rows: Tracks,
+            rows: [GridSize.Auto],
             Octicons.Subject(thread, 20)
+                .Margin(0, 2, 0, 0)
                 .HAlign(HorizontalAlignment.Left)
                 .VAlign(VerticalAlignment.Top)
-                .Grid(1, 0),
-            metadata.Grid(1, 1),
-            title.Grid(3, 1),
-            summary.Grid(5, 1))
-            .MinHeight((unread ? 5 : 4) * 20 * Props.TextScale + 8);
+                .Grid(0, 0),
+            VStack(0, metadata, title, summary).Grid(0, 1));
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
