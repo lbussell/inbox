@@ -37,6 +37,32 @@ public sealed class ActivityTests
     }
 
     [TestMethod]
+    [DataRow(ActivityKind.Comment, "sam", "sam: Ready to merge")]
+    [DataRow(ActivityKind.Comment, null, "Ready to merge")]
+    [DataRow(ActivityKind.Commit, "sam", "sam committed “Ready to merge”")]
+    [DataRow(ActivityKind.Review, "sam", "sam approved with 2 comments\nReady to merge")]
+    public void SidebarMessageIdentifiesTheSenderOnce(ActivityKind kind, string? actor, string expected)
+    {
+        var latest = new ActivitySummary(kind, Now, actor, "APPROVED", 2, "Ready to merge");
+        var details = new SubjectDetails(SubjectState.Open, "amy", false, CheckStatus.None, 0, [], null, LatestActivity: latest);
+        var row = (Pull with { Details = details }).WithActivitySince(null);
+        Assert.AreEqual(expected, row.FormatPreview(latest.Message));
+        Assert.AreEqual(row.Summary, row.FormatPreview(""));
+        var failed = (row with { Details = details with { Checks = CheckStatus.Failed } }).WithActivitySince(null);
+        Assert.AreEqual($"Checks failed\n{expected}", failed.FormatPreview(latest.Message));
+    }
+
+    [TestMethod]
+    public void MultipleCommentsKeepTheirCountAboveTheMessage()
+    {
+        var latest = new ActivitySummary(ActivityKind.Comment, Now, "pat", Message: "Looks good");
+        var details = new SubjectDetails(SubjectState.Open, "kim", false, CheckStatus.None,
+            2, [Now.AddHours(-2), Now], null, LatestActivity: latest);
+        var row = (Pull with { Details = details }).WithActivitySince(null);
+        Assert.AreEqual("2 new comments\npat: Looks good", row.FormatPreview(latest.Message));
+    }
+
+    [TestMethod]
     public void PreviewIncludesActualIssueCommentCommitAndReviewTextUntilRead()
     {
         var author = new { login = "kim" };

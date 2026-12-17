@@ -135,7 +135,7 @@ public sealed class NotificationServiceTests
     }
 
     [TestMethod]
-    public async Task CancellingAFilterDoesNotLoseOrBlacklistAnUnresolvedRow()
+    public async Task VisibleRowRetriesASharedLookupWhenItsFilterIsCancelled()
     {
         var items = Enumerable.Range(1, 13).Select(n => Notice(n, id: n.ToString())).ToArray();
         var lookup = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -159,14 +159,55 @@ public sealed class NotificationServiceTests
         using var cancel = new CancellationTokenSource();
         var details = service.EnsureDetailsAsync([target], cancel.Token);
         await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var visible = service.EnsureDetailsAsync([target], Ct);
+        Assert.IsFalse(visible.IsCompleted);
         cancel.Cancel();
         lookup.SetResult(Json("""{"data":{"r0":null}}"""));
         await Assert.ThrowsAsync<OperationCanceledException>(() => details);
+        await visible.WaitAsync(TimeSpan.FromSeconds(3));
         Assert.AreEqual(0, service.Snapshot.PendingDetails);
-        Assert.IsTrue(service.Snapshot.Threads.Single(t => t.Number == 13).NeedsDetails);
-        await service.EnsureDetailsAsync([target], Ct);
+        Assert.AreEqual(3, attempts);
         Assert.AreEqual(SubjectState.Open, service.Snapshot.Threads.Single(t => t.Number == 13).State);
         Assert.IsNull(service.Snapshot.RefreshError);
+    }
+
+    [TestMethod]
+    public async Task VisibleRowsJumpAheadOfABroadFilterWithoutBeingFetchedTwice()
+    {
+        var items = Enumerable.Range(1, 63).Select(n => Notice(n, id: n.ToString())).ToArray();
+        var filtering = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slow = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new Transport(async request =>
+        {
+            if (request.Method == HttpMethod.Get)
+            {
+                if (Done(request)) return Page();
+                if (request.RequestUri!.Query.Contains("page=2")) return Page(items[50..]);
+                var first = Page(items[..50]);
+                first.Headers.Add("Link", "<https://api.github.com/notifications?page=2>; rel=\"next\"");
+                return first;
+            }
+            var query = await request.Content!.ReadAsStringAsync();
+            if (query.Contains("s13:"))
+            {
+                filtering.TrySetResult();
+                return await slow.Task;
+            }
+            return query.Contains("s63:") ? Json("""{"data":{"r0":{"s63":{"state":"OPEN"}}}}""") : Details();
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        var candidates = service.Snapshot.Threads;
+        var filter = service.EnsureDetailsAsync(candidates, Ct);
+        await filtering.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(50, service.Snapshot.PendingDetails);
+        var visible = candidates.Single(t => t.Number == 63);
+        await service.EnsureDetailsAsync([visible], Ct).WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(SubjectState.Open, service.Snapshot.Threads.Single(t => t.Number == 63).State);
+        slow.SetResult(Details());
+        await filter.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(3, transport.Requests.Count(r => r.Method == HttpMethod.Post));
+        Assert.AreEqual(0, service.Snapshot.PendingDetails);
     }
 
     [TestMethod]
@@ -204,12 +245,15 @@ public sealed class NotificationServiceTests
         Assert.AreEqual(1, service.Snapshot.Threads.Single().Number);
         Assert.IsTrue(service.Snapshot.HasEarlier);
         Assert.IsFalse(service.Snapshot.CoversRange);
+        Assert.AreEqual(new DateOnly(2026, 12, 15), service.Snapshot.IndexedFrom);
 
         await service.LoadEarlierAsync(false, Ct);
         Assert.HasCount(2, service.Snapshot.Threads);
         Assert.IsTrue(service.Snapshot.HasEarlier);
+        Assert.AreEqual(new DateOnly(2026, 12, 14), service.Snapshot.IndexedFrom);
         await service.LoadEarlierAsync(true, Ct);
         Assert.IsTrue(service.Snapshot.CoversRange);
+        Assert.AreEqual(new DateOnly(2026, 11, 16), service.Snapshot.IndexedFrom);
         Assert.HasCount(3, service.Snapshot.Threads);
         await service.LoadEarlierAsync(false, Ct);
         var queries = transport.Requests.Where(r => r.Method == HttpMethod.Get && r.Uri.Query.Contains("is_done=false"))
@@ -568,7 +612,7 @@ public sealed class NotificationServiceTests
             Assert.Contains("additions deletions", query);
             return Json("""
                 {"data":{"repository":{"subject":{
-                  "id":"pr","state":"OPEN","createdAt":"2026-12-14T14:00:00Z","body":"Description",
+                  "id":"pr","state":"OPEN","title":"Current","createdAt":"2026-12-14T14:00:00Z","body":"Description",
                   "headRefName":"dev/topic","baseRefName":"main","additions":12,"deletions":1,
                   "timelineItems":{"nodes":[]}
                 }}}}
@@ -579,7 +623,7 @@ public sealed class NotificationServiceTests
         await requested.Task.WaitAsync(TimeSpan.FromSeconds(3));
         await service.GetTimelineAsync(service.Snapshot.Threads.Single(), null, Ct);
         sidebar.SetResult(Json("""
-            {"data":{"r0":{"s1":{"state":"OPEN","timelineItems":{"nodes":[
+            {"data":{"r0":{"s1":{"state":"CLOSED","title":"Stale","timelineItems":{"nodes":[
               {"__typename":"PullRequestReview","state":"APPROVED","submittedAt":"2026-12-15T11:00:00Z",
                "author":{"login":"sam"},"comments":{"totalCount":2}}
             ]}}}}}
@@ -588,9 +632,42 @@ public sealed class NotificationServiceTests
         Assert.IsNull(service.Snapshot.RefreshError);
         var current = service.Snapshot.Threads.Single();
         Assert.AreEqual("sam approved with 2 comments", current.Summary);
+        Assert.AreEqual("Current", current.Title);
+        Assert.AreEqual(SubjectState.Open, current.State);
         Assert.AreEqual("dev/topic", current.Details?.Conversation?.Head?.Label);
         Assert.AreEqual(12, current.Details?.Conversation?.Additions);
         Assert.AreEqual(2, transport.Requests.Count(r => r.Method == HttpMethod.Post));
+    }
+
+    [TestMethod]
+    public async Task AnOlderTimelineCannotReplaceANewerCommentPreview()
+    {
+        var transport = new Transport(async request =>
+        {
+            if (request.Method != HttpMethod.Post)
+                return Done(request) ? Page() : Page(Notice(1));
+            var query = await request.Content!.ReadAsStringAsync();
+            if (query.Contains("InboxSubjects"))
+                return Json("""
+                    {"data":{"r0":{"s1":{"state":"OPEN","timelineItems":{"nodes":[
+                      {"__typename":"IssueComment","createdAt":"2026-12-15T11:00:00Z",
+                       "author":{"login":"sam"},"body":"Current comment"}
+                    ]}}}}}
+                    """);
+            return Json("""
+                {"data":{"repository":{"subject":{"id":"issue","state":"OPEN","title":"Current title",
+                  "createdAt":"2026-12-14T14:00:00Z","body":"Description","timelineItems":{"nodes":[
+                    {"__typename":"IssueComment","id":"old","createdAt":"2026-12-15T10:00:00Z",
+                     "author":{"login":"alex"},"body":"Old comment"}
+                  ]}}}}}
+                """);
+        });
+        using var service = Service(transport);
+        await service.RefreshAsync(false, Ct);
+        await service.GetTimelineAsync(service.Snapshot.Threads.Single(), null, Ct);
+        var current = service.Snapshot.Threads.Single();
+        Assert.AreEqual("Current title", current.Title);
+        Assert.AreEqual("sam: Current comment", current.FormatPreview(current.Preview?.Message));
     }
 
     [TestMethod]

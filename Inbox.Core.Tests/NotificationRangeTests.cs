@@ -68,6 +68,41 @@ public sealed class NotificationRangeTests
     }
 
     [TestMethod]
+    public void PendingHeadersCoverOnlyPossibleCalendarGroupsBeforeAnyPageArrives()
+    {
+        var today = new DateOnly(2026, 12, 18);
+        var pending = ThreadGroup.Pending(default, today, DayOfWeek.Monday, null);
+        var empty = ThreadGroup.ByDate([], today, DayOfWeek.Monday, TimeZoneInfo.Utc, pending);
+        CollectionAssert.AreEqual(new[] { DateGroup.Today, DateGroup.Yesterday, DateGroup.EarlierThisWeek,
+            DateGroup.EarlierThisMonth, DateGroup.Older }, empty.Select(g => g.Group).ToArray());
+        Assert.IsTrue(empty.All(group => group.IsLoading && group.Threads.Count == 0));
+        var remaining = ThreadGroup.Pending(default, today, DayOfWeek.Monday, today);
+        var partial = ThreadGroup.ByDate([Row(18), Row(15)], today, DayOfWeek.Monday, TimeZoneInfo.Utc, remaining);
+        CollectionAssert.AreEqual(empty.Select(g => g.Group).ToArray(), partial.Select(g => g.Group).ToArray());
+        Assert.IsFalse(partial[0].IsLoading);
+        Assert.IsTrue(partial[2].IsLoading);
+        Assert.HasCount(1, partial[2].Threads);
+        Assert.AreEqual(DateGroup.None, ThreadGroup.Pending(default, today, DayOfWeek.Monday, today.AddDays(-29)));
+    }
+
+    [TestMethod]
+    public void PendingHeadersHonorShortRangesLocalWeeksAndMonthCrossings()
+    {
+        var today = new DateOnly(2026, 12, 2);
+        Assert.AreEqual(DateGroup.Today, ThreadGroup.Pending(new(Period.Today), today, DayOfWeek.Monday, null));
+        Assert.AreEqual(DateGroup.Yesterday, ThreadGroup.Pending(new(Period.Yesterday), today, DayOfWeek.Monday, null));
+        Assert.AreEqual(DateGroup.Today | DateGroup.Yesterday | DateGroup.EarlierThisWeek | DateGroup.Older,
+            ThreadGroup.Pending(default, today, DayOfWeek.Monday, null));
+        var lastMonth = new NotificationRange(Period.Custom, today.AddDays(-31), today.AddDays(-3));
+        Assert.AreEqual(DateGroup.Older, ThreadGroup.Pending(lastMonth, today, DayOfWeek.Monday, null));
+        Assert.AreEqual(DateGroup.EarlierThisWeek | DateGroup.Older,
+            ThreadGroup.Pending(lastMonth, today, DayOfWeek.Sunday, null));
+        var monday = new DateOnly(2026, 12, 14);
+        Assert.AreEqual(DateGroup.EarlierThisMonth, ThreadGroup.Pending(new(Period.Last7Days), monday,
+            DayOfWeek.Monday, monday.AddDays(-1)));
+    }
+
+    [TestMethod]
     public void YesterdayAndCurrentWeekTakePrecedenceAcrossMonths()
     {
         var groups = ThreadGroup.ByDate([Row(2), Row(1), Row(0), Row(-1)],

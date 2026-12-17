@@ -88,6 +88,22 @@ public sealed record NotificationThread(
         (item.Kind == ActivityKind.Review || !string.IsNullOrWhiteSpace(item.Message))
             ? item : null;
 
+    // Keep an independent signal (a failed check or a count) on its own line.
+    // The caller supplies the plain-text version of the latest Markdown body.
+    public string FormatPreview(string? message)
+    {
+        if (Preview is not { Label: { } label } latest) return Summary;
+        var context = Summary == label ? null : Summary;
+        var content = string.IsNullOrWhiteSpace(message) ? label : latest.Kind switch
+        {
+            ActivityKind.Comment when !string.IsNullOrWhiteSpace(latest.Actor) => $"{latest.Actor}: {message}",
+            ActivityKind.Comment => message,
+            ActivityKind.Commit => $"{label} “{message}”",
+            _ => $"{label}\n{message}",
+        };
+        return context == null ? content : $"{context}\n{content}";
+    }
+
     internal NotificationThread WithActivitySince(NotificationThread? previous)
     {
         // Completed notifications can lack last_read_at. Use the same known
@@ -136,7 +152,7 @@ public sealed record NotificationThread(
                 _ when recent is { Kind: not ActivityKind.Comment, Label: { } label } => label,
                 { State: SubjectState.Merged } when previous is { IsOpen: true } => "Pull request merged",
                 { State: SubjectState.Reopened } when previous is { IsOpen: false } => "Issue reopened",
-                _ when recent?.Actor != null && comments <= 1 && !lowerBound => recent.Label,
+                _ when recent?.Label != null && comments <= 1 && !lowerBound => recent.Label,
                 _ when comments > 0 => $"{comments}{(lowerBound ? "+" : "")} new comment{(comments == 1 && !lowerBound ? "" : "s")}",
                 _ when previous is { Details: not null } && previous.State != State => StateLabel,
                 { ReviewDecision: "CHANGES_REQUESTED" } when IsOpen && baseline == null => "Changes requested",

@@ -22,7 +22,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     private GitHubApi? _api;
     private ConversationCache _conversations = new();
     private readonly TimeProvider _clock;
-    private readonly HashSet<(string Id, DateTimeOffset Updated)> _inFlight = [];
+    private readonly Dictionary<(string Id, DateTimeOffset Updated), TaskCompletionSource> _inFlight = [];
     private NotificationRange _range;
     private NotificationBounds _bounds;
     private DateTimeOffset? _loadedStart;
@@ -160,6 +160,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                 {
                     HasLoadedAllPages = true,
                     HasEarlier = _loadedStart > _bounds.Start,
+                    IndexedFrom = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_loadedStart!.Value, _clock.LocalTimeZone).DateTime),
                     PollInterval = pollInterval,
                 };
             }
@@ -193,6 +194,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
         ResetConversations();
         _api = api;
         _items.Clear();
+        foreach (var waiter in _inFlight.Values) waiter.TrySetResult();
         _inFlight.Clear();
         _loadedStart = null;
         _lastRefresh = null;
@@ -213,27 +215,47 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
 
     public async Task EnsureDetailsAsync(IReadOnlyList<NotificationThread> threads, CancellationToken cancellationToken)
     {
-        if (threads.Count == 0) return;
-        var pending = new List<Lookup>();
-        GitHubApi api;
-        lock (_gate)
+        GitHubApi? api;
+        lock (_gate) api = _api;
+        if (api == null || threads.Count == 0) return;
+        // Claim one batch at a time. A month-wide author search must never
+        // reserve the entire queue ahead of rows the user just scrolled to.
+        foreach (var batch in threads.Where(t => t.NeedsDetails).Chunk(50))
         {
-            if (_api == null) return;
-            api = _api;
-            foreach (var thread in threads)
+            while (true)
             {
-                var version = (thread.Id, thread.LastActivityAt);
-                if (_items.TryGetValue(thread.Key, out var current) && current.Id == thread.Id &&
-                    current.LastActivityAt == thread.LastActivityAt && current.NeedsDetails && _inFlight.Add(version))
-                    pending.Add(new Lookup(current, null));
+                cancellationToken.ThrowIfCancellationRequested();
+                var pending = new List<Lookup>();
+                var shared = new HashSet<Task>();
+                lock (_gate)
+                {
+                    if (api != _api) return;
+                    foreach (var thread in batch)
+                    {
+                        if (!_items.TryGetValue(thread.Key, out var current) || current.Id != thread.Id ||
+                            current.LastActivityAt != thread.LastActivityAt || !current.NeedsDetails) continue;
+                        var version = (thread.Id, thread.LastActivityAt);
+                        if (_inFlight.TryGetValue(version, out var waiter)) shared.Add(waiter.Task);
+                        else
+                        {
+                            _inFlight.Add(version, new(TaskCreationOptions.RunContinuationsAsynchronously));
+                            pending.Add(new Lookup(current, null));
+                        }
+                    }
+                    if (pending.Count > 0) _snapshot = _snapshot with { PendingDetails = _inFlight.Count };
+                }
+                if (pending.Count > 0)
+                {
+                    Changed?.Invoke();
+                    await ResolveDetailsAsync(api, pending, cancellationToken, priority: threads.Count <= 50)
+                        .ConfigureAwait(false);
+                }
+                if (shared.Count == 0) break;
+                // A filter can be cancelled while another view still needs its
+                // results. Re-check only this batch once those requests settle.
+                await Task.WhenAll(shared).WaitAsync(cancellationToken).ConfigureAwait(false);
             }
-            if (pending.Count == 0) return;
-            _snapshot = _snapshot with { PendingDetails = _inFlight.Count };
         }
-        Changed?.Invoke();
-        // The viewport takes priority over a broad state or author filter.
-        await Task.WhenAll(pending.Chunk(50).Select(chunk =>
-            ResolveDetailsAsync(api, chunk, cancellationToken, priority: pending.Count <= 50))).ConfigureAwait(false);
     }
 
     private List<Lookup> MergePage(GitHubApi api, IReadOnlyList<NotificationThread> threads,
@@ -271,7 +293,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                 // Warm at most one viewport. The rest is requested by the
                 // virtualized list, a filter, or an actual change to a known item.
                 if (((warmFirstRows && pending.Count < 12) || resurfaced || (!sameVersion && prior?.Details != null)) &&
-                    _inFlight.Add((next.Id, next.LastActivityAt)))
+                    _inFlight.TryAdd((next.Id, next.LastActivityAt), new(TaskCreationOptions.RunContinuationsAsynchronously)))
                     pending.Add(new Lookup(next, prior));
                 if (next == prior) continue;
                 _items[thread.Key] = next;
@@ -314,14 +336,20 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                     var changed = false;
                     foreach (var (thread, prior) in pending)
                     {
-                        _inFlight.Remove((thread.Id, thread.LastActivityAt));
+                        if (_inFlight.Remove((thread.Id, thread.LastActivityAt), out var waiter))
+                            waiter.TrySetResult();
                         // A lookup may finish after its filter was cleared or its thread changed.
                         if (ct.IsCancellationRequested || !_items.TryGetValue(thread.Key, out var current) ||
                             current.Id != thread.Id || current.LastActivityAt != thread.LastActivityAt) continue;
                         if (subjects != null && subjects.TryGetValue(thread.Id, out var details))
                         {
-                            // A fast detail request may have won the race with the sidebar.
-                            details = details with { Conversation = current.Details?.Conversation };
+                            // A conversation fetched after this batch started owns
+                            // the title, state and branches, regardless of arrival order.
+                            var loaded = current.Details;
+                            details = loaded?.Conversation != null &&
+                                !ReferenceEquals(loaded.Conversation, thread.Details?.Conversation)
+                                ? WithLatestPreview(loaded, details)
+                                : details with { Conversation = loaded?.Conversation };
                             _items[thread.Key] = (current with { Details = details, DetailsUnavailable = false })
                                 .WithActivitySince(prior);
                         }
@@ -341,6 +369,11 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
             Changed?.Invoke();
         }
     }
+
+    private static SubjectDetails WithLatestPreview(SubjectDetails details, SubjectDetails? other) =>
+        other?.LatestActivity is { } latest &&
+            (details.LatestActivity == null || latest.Timestamp > details.LatestActivity.Timestamp)
+            ? details with { LatestActivity = latest } : details;
 
     public async Task<int> MoveAsync(IReadOnlyList<NotificationThread> threads, InboxSection destination,
         CancellationToken cancellationToken)
@@ -487,6 +520,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                     current.Id == thread.Id && current.LastActivityAt == thread.LastActivityAt &&
                     current.Details != details)
                 {
+                    details = WithLatestPreview(details, current.Details);
                     _items[thread.Key] = (current with { Details = details, DetailsUnavailable = false }).WithActivitySince(current);
                     PublishItems();
                     changed = true;

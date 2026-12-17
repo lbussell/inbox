@@ -11,7 +11,8 @@ public sealed record InboxSnapshot(
     int PendingMoves = 0,
     int PendingDetails = 0,
     bool HasEarlier = false,
-    long ConversationRevision = 0)
+    long ConversationRevision = 0,
+    DateOnly? IndexedFrom = null)
 {
     public static InboxSnapshot Empty { get; } = new([], false, false, TimeSpan.FromMinutes(1));
     public bool CoversRange => HasLoadedAllPages && !HasEarlier;
