@@ -111,20 +111,21 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .MaxLines(2)
             .WithTrimmedToolTip();
 
-        // Use the native 16 DIP Octicon. Share the metadata row
-        // so its position follows the text even when the title wraps.
+        // Align the visible artwork with the top of Segoe's capitals.
+        // The metadata line has 1 DIP of leading plus 6 at body size.
+        // PR artwork starts one unit inside the 16-unit SVG viewBox.
         const double iconSize = 16;
+        var capTop = 1 + 6 * Props.TextScale;
+        var artInset = thread.Kind == ThreadKind.PullRequest ? 1 : 0;
         var content = Grid(
             columns: [GridSize.Px(iconSize + 8), GridSize.Star(1)],
-            rows: [GridSize.Auto, GridSize.Auto],
+            rows: [GridSize.Auto],
             Octicons.Subject(thread, iconSize)
-                // Segoe's visible capitals sit 1 DIP below the line-box center.
-                .Margin(0, 2, 0, 0)
+                .Margin(0, capTop - artInset, 0, 0)
                 .HAlign(HorizontalAlignment.Left)
-                .VAlign(VerticalAlignment.Center)
+                .VAlign(VerticalAlignment.Top)
                 .Grid(0, 0),
-            metadata.Grid(0, 1),
-            VStack(0, title, summary).Grid(1, 1));
+            VStack(0, metadata, title, summary).Grid(0, 1));
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
