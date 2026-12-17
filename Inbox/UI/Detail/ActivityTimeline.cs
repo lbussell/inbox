@@ -85,8 +85,11 @@ internal static class ActivityTimeline
         var fullDateTime = RelativeTime.FormatFullDateTime(activity.Timestamp);
         var hasBody = !string.IsNullOrWhiteSpace(activity.Body);
         var comment = hasBody && activity.Kind is ActivityKind.Comment or ActivityKind.Opened or ActivityKind.Review;
-        var rail = Rail(thread, entry, comment, badgeSize, onError);
-        var heading = Heading(entry, fullDateTime, thread.LastReadAt, badgeSize, onError);
+        // The card stroke overlays the top and right edges. Leave four
+        // visible DIPs around the hover surface, including above the divider.
+        var inset = comment ? 5 : 4;
+        var rail = Rail(thread, entry, comment, badgeSize, inset, onError);
+        var heading = Heading(entry, fullDateTime, thread.LastReadAt, badgeSize, inset, onError);
         var content = comment
             ? Comment(heading, Component<MarkdownBody, (string, string)>((activity.Body, thread.Repository)))
             : CompactEvent(heading, activity);
@@ -120,7 +123,7 @@ internal static class ActivityTimeline
     }
 
     private static Element Rail(NotificationThread thread, TimelineEntry.Event entry, bool comment, double size,
-        Action<string?> onError)
+        double inset, Action<string?> onError)
     {
         var activity = entry.Activity;
         var badge = comment ? GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, size, activity.ActorUrl, onError) :
@@ -128,7 +131,7 @@ internal static class ActivityTimeline
                 .Size(size, size).CornerRadius(size / 2)
                 .WithBorder(Theme.ControlStrokeSecondary, 1).Background(Theme.CardBackground);
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto, GridSize.Star(1)],
-            badge.HAlign(HorizontalAlignment.Center).Margin(0, 4).Grid(0, 0),
+            badge.HAlign(HorizontalAlignment.Center).Margin(0, inset, 0, 4).Grid(0, 0),
             (entry.Last ? Empty() : Connector()).Grid(1, 0));
 
         static Element Connector() => Border(Empty()).Width(2).Background(Theme.ControlStrokeSecondary)
@@ -136,7 +139,7 @@ internal static class ActivityTimeline
     }
 
     private static Element Heading(TimelineEntry.Event entry, string date, DateTimeOffset? lastRead, double badgeSize,
-        Action<string?> onError)
+        double inset, Action<string?> onError)
     {
         var activity = entry.Activity;
         var actor = GitHubLinks.Metadata(activity.Actor, activity.ActorUrl, $"Open {activity.Actor} on GitHub",
@@ -177,8 +180,8 @@ internal static class ActivityTimeline
         var commands = Grid(columns: [GridSize.Px(24), GridSize.Px(badgeSize)], rows: [GridSize.Px(badgeSize)],
             marker.Grid(0, 0), open.Grid(0, 1)).VAlign(VerticalAlignment.Top);
         return Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
-                text.Margin(0, 4).Grid(0, 0), commands.Grid(0, 1))
-            .Padding(12, 4, 8, 4);
+                text.VAlign(VerticalAlignment.Center).Grid(0, 0), commands.Grid(0, 1))
+            .Padding(12, inset, inset, 4);
     }
 
     private static Element CompactEvent(Element heading, ActivityEvent activity)
