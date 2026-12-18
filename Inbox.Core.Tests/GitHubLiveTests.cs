@@ -60,6 +60,9 @@ public sealed class GitHubLiveTests
                 if (activity.Kind == ActivityKind.Commit)
                 {
                     Assert.IsNotNull(activity.CommitSha);
+                    Assert.IsNotNull(activity.Credits);
+                    Assert.IsNotEmpty(activity.Credits.Authors);
+                    Assert.AreEqual(activity.Actor, activity.Credits.Authors[0].Name);
                     Assert.IsNotNull(activity.Target);
                     Assert.StartsWith(activity.Target, activity.CommitSha);
                     Assert.IsGreaterThan(activity.Target.Length, activity.CommitSha.Length);

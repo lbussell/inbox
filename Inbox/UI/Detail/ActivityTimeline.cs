@@ -120,19 +120,44 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
         var row = Grid(columns: [GridSize.Px(badgeSize), GridSize.Star(1)], rows: [GridSize.Auto],
             rail.Grid(0, 0), content.Margin(12, 0, 0, gap).Grid(0, 1));
 
+        var actor = activity.Credits is { Authors.Count: > 1 } credits ? credits.Label : activity.Actor;
         return Border(row)
             .MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
             .PositionInSet(entry.Position, entry.Count).FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
-            .AutomationName($"{(entry.IsNew ? "New, " : "")}{activity.Actor} {activity.Headline}, {date}");
+            .AutomationName($"{(entry.IsNew ? "New, " : "")}{actor} {activity.Headline}, {date}");
+    }
+
+    private static Element CommitAvatars(ActivityEvent activity)
+    {
+        var primary = GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, 20, activity.ActorUrl, standalone: true)
+            .Center().AutomationId($"Actor_{activity.Id}");
+        if (activity.Credits is not { Authors.Count: > 1 } credits)
+            return primary;
+
+        // Paint back to front, with the primary author at the original left edge.
+        var faces = new Element[credits.Authors.Count];
+        for (var i = 0; i < faces.Length; i++)
+        {
+            var author = credits.Authors[i];
+            var face = i == 0 ? primary :
+                GitHubLinks.Avatar(author.Name, author.AvatarUrl, 18, author.ProfileUrl, standalone: true)
+                    .AutomationId($"CoAuthor_{i}_{activity.Id}");
+            faces[faces.Length - 1 - i] = face.HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
+                .Margin(i * 10, 0, 0, 0).Grid(0, 0);
+        }
+        var stack = Grid(columns: [GridSize.Auto], rows: [GridSize.Auto], faces).Center();
+        if (credits.Remaining == 0) return stack;
+        var more = GitHubLinks.Metadata($"+{credits.Remaining}", activity.Url, "View all commit authors on GitHub")
+            .ToolTip(credits.Label);
+        return HStack(4, stack, more).Center();
     }
 
     private static Element Commit(NotificationThread thread, TimelineEntry.Event entry, double size, string date,
         Action<string?> onError)
     {
         var activity = entry.Activity;
-        var avatar = GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, 20, activity.ActorUrl, standalone: true)
-            .Center().AutomationId($"Actor_{activity.Id}");
+        var avatars = CommitAvatars(activity);
         var title = string.IsNullOrWhiteSpace(activity.Body) ? "Untitled commit" : activity.Body;
         var subject = GitHubLinks.Metadata(title, activity.Url, $"Open commit {title} on GitHub")
             .FontWeight(Microsoft.UI.Text.FontWeights.Normal).MinWidth(0)
@@ -152,9 +177,9 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
         var copy = activity.CommitSha is { Length: > 0 } fullId
             ? Component<CopyCommitSha, CopyCommitShaProps>(new(fullId, size, onError)).WithKey(activity.Id)
             : Empty();
-        return Grid(columns: [GridSize.Px(24), GridSize.Star(1), GridSize.Auto,
+        return Grid(columns: [GridSize.Auto, GridSize.Star(1), GridSize.Auto,
                 GridSize.Px(entry.IsNew ? 24 : 0), GridSize.Px(size)], rows: [GridSize.Auto],
-            avatar.Grid(0, 0), summary.Margin(6, 0, 12, 0).Grid(0, 1),
+            avatars.Grid(0, 0), summary.Margin(6, 0, 12, 0).Grid(0, 1),
             sha.Grid(0, 2), NewMarker(entry, thread.LastReadAt).Grid(0, 3),
             copy.Margin(0, 2, 0, 2).Grid(0, 4))
             .MinHeight(size + 4).Padding(0, 0, 4, 0);

@@ -138,7 +138,7 @@ public sealed class ActivityTests
         var commit = new
         {
             committedDate = Now, messageHeadline = "Fix paths", abbreviatedOid = "7f445dc",
-            author = new { name = "Pat Doe", avatarUrl = "https://other.example/avatar" },
+            authors = new { nodes = new[] { new { name = "Pat Doe", avatarUrl = "https://other.example/avatar" } } },
         };
         var item = new { __typename = "PullRequestCommit", id = "id", commit };
         var data = JsonSerializer.SerializeToElement(new { timelineItems = new { nodes = new[] { item } } });
@@ -148,6 +148,30 @@ public sealed class ActivityTests
         Assert.IsNull(activity.AvatarUrl);
         Assert.IsNull(activity.CommitSha);
         Assert.AreEqual("7f445dc", activity.Target);
+    }
+
+    [TestMethod]
+    public void CommitCreditsKeepThePrimaryAuthorAndCountAuthorsBeyondTheAvatarStack()
+    {
+        var nodes = new object[]
+        {
+            new { name = "Michael", user = new { login = "MiYanni", url = "https://github.com/MiYanni" } },
+            new { user = new { login = "Copilot", url = "https://github.com/Copilot" },
+                avatarUrl = "https://avatars.githubusercontent.com/in/1693627" },
+            new { name = "Pat Doe", avatarUrl = "https://other.example/avatar" },
+        };
+        var commit = new { committedDate = Now, authors = new { totalCount = 5, nodes } };
+        var item = new { __typename = "PullRequestCommit", id = "id", commit };
+        var data = JsonSerializer.SerializeToElement(new { timelineItems = new { nodes = new[] { item } } });
+        var activity = GitHubApi.ReadTimeline(data, true, false).Events.Single();
+        Assert.AreEqual("MiYanni", activity.Actor);
+        var credits = activity.Credits;
+        Assert.IsNotNull(credits);
+        Assert.AreEqual("MiYanni, Copilot, Pat Doe and 2 more", credits.Label);
+        Assert.AreEqual("https://github.com/Copilot", credits.Authors[1].ProfileUrl?.AbsoluteUri);
+        Assert.AreEqual("https://avatars.githubusercontent.com/in/1693627", credits.Authors[1].AvatarUrl?.AbsoluteUri);
+        Assert.IsNull(credits.Authors[2].ProfileUrl);
+        Assert.IsNull(credits.Authors[2].AvatarUrl);
     }
 
     [TestMethod]

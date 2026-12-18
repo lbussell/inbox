@@ -27,7 +27,10 @@ internal sealed partial class GitHubApi
             ... on PullRequestCommit {
               id commit {
                 url oid abbreviatedOid messageHeadline committedDate
-                author { name avatarUrl(size: 80) user { login url } }
+                authors(first: 3) {
+                  totalCount
+                  nodes { name avatarUrl(size: 80) user { login url } }
+                }
               }
             }
             ... on PullRequestReview {
@@ -124,6 +127,18 @@ internal sealed partial class GitHubApi
         url is { Scheme: "https", Host: "avatars.githubusercontent.com", IsDefaultPort: true, UserInfo.Length: 0 }
             ? url : null;
 
+    private static CommitCredits ReadCredits(JsonElement commit)
+    {
+        // GitHub returns the primary author first, followed by co-authors.
+        var authors = Nodes(commit, "authors").Select(actor =>
+        {
+            var user = Field(actor, "user");
+            return new CommitAuthor(Text(user, "login") ?? Text(actor, "name") ?? "Unknown author",
+                GitHubUrl(user), AvatarUrl(actor));
+        }).ToArray();
+        return new CommitCredits(authors, Number(Field(commit, "authors"), "totalCount") ?? authors.Length);
+    }
+
     private static void AddReviewComments(JsonElement review, List<ActivityEvent> events)
     {
         foreach (var comment in Nodes(review, "comments"))
@@ -160,13 +175,14 @@ internal sealed partial class GitHubApi
                     break;
                 case "PullRequestCommit":
                     var commit = Field(node, "commit");
-                    var author = Field(commit, "author");
-                    var login = Text(Field(author, "user"), "login") ?? Text(author, "name") ?? "Unknown author";
+                    var credits = ReadCredits(commit);
+                    var author = credits.Authors.FirstOrDefault();
                     if (Field(commit, "committedDate") is { ValueKind: JsonValueKind.String } committed)
                         events.Add(new ActivityEvent(node.GetProperty("id").GetString()!, ActivityKind.Commit,
-                            login, committed.GetDateTimeOffset(), "committed", Text(commit, "messageHeadline") ?? "",
-                            GitHubUrl(Field(author, "user")), GitHubUrl(commit), Text(commit, "abbreviatedOid"),
-                            AvatarUrl(author), CommitSha: Text(commit, "oid")));
+                            author?.Name ?? "Unknown author", committed.GetDateTimeOffset(), "committed",
+                            Text(commit, "messageHeadline") ?? "", author?.ProfileUrl, GitHubUrl(commit),
+                            Text(commit, "abbreviatedOid"), author?.AvatarUrl, CommitSha: Text(commit, "oid"),
+                            Credits: credits));
                     break;
                 case "ClosedEvent":
                     Add(node, ActivityKind.Closed, isPr ? "closed this pull request" : "closed this issue");

@@ -7,6 +7,15 @@ public enum ActivityKind
     Opened, Comment, Review, Commit, Closed, Reopened, Merged, Draft, Ready,
 }
 
+public sealed record CommitAuthor(string Name, Uri? ProfileUrl, Uri? AvatarUrl);
+
+public sealed record CommitCredits(IReadOnlyList<CommitAuthor> Authors, int TotalCount)
+{
+    public int Remaining => Math.Max(0, TotalCount - Authors.Count);
+    public string Label => string.Join(", ", Authors.Select(a => a.Name)) +
+        (Remaining == 0 ? "" : $" and {Remaining} more");
+}
+
 public sealed record ActivityEvent(
     string Id,
     ActivityKind Kind,
@@ -19,7 +28,8 @@ public sealed record ActivityEvent(
     string? Target = null,
     Uri? AvatarUrl = null,
     string? ReviewState = null,
-    string? CommitSha = null)
+    string? CommitSha = null,
+    CommitCredits? Credits = null)
 {
     public string Headline => string.IsNullOrEmpty(Target) ? ActionText : $"{ActionText} {Target}";
 }
