@@ -266,9 +266,7 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
 
     private static Element Comment(Element heading, Element body)
     {
-        var card = Border(Empty()).Background(Theme.CardBackground)
-            .WithBorder(Theme.CardStroke, 1).CornerRadius(InboxTheme.ControlCornerRadius)
-            .WithCardElevation();
+        var card = Card(Empty()).Padding(0).WithCardElevation();
         var content = VStack(0, heading, Border(Empty()).Height(1).Background(Theme.DividerStroke),
             Border(body).Padding(12));
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto], card.Grid(0, 0), content.Grid(0, 0));
