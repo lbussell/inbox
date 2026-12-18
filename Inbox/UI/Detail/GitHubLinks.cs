@@ -62,7 +62,11 @@ internal static class GitHubLinks
         // Transparent GitHub avatars need an opaque surface, especially in dark
         // mode. PersonPicture draws initials behind transparent image pixels.
         var face = Component<AvatarFace, (string, Uri?, double)>((actor, avatar, size));
-        var picture = Border(face).Background(InboxTheme.AvatarSurface).CornerRadius(size / 2)
+        // Overlay the stroke so small co-author pictures keep their full diameter.
+        var framed = Grid(columns: [GridSize.Star(1)], rows: [GridSize.Star(1)],
+            face.Grid(0, 0),
+            Border(Empty()).CornerRadius(size / 2).WithBorder(Theme.CardStroke, 1).Grid(0, 0));
+        var picture = Border(framed).Background(InboxTheme.AvatarSurface).CornerRadius(size / 2)
             .Size(size, size).WithCardElevation().AccessibilityHidden();
         if (profile == null) return picture.ToolTip(actor);
         // Most avatars have an adjacent author link. A commit's avatar is

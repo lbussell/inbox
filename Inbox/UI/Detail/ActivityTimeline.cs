@@ -202,7 +202,7 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
         var badge = comment ? GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, size, activity.ActorUrl) :
             Border(Octicons.Event(activity, thread, size * 0.625).Center())
                 .Size(size, size).CornerRadius(size / 2)
-                .Background(Theme.CardBackground).WithCardElevation();
+                .Background(Theme.CardBackground).WithBorder(Theme.CardStroke, 1).WithCardElevation();
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto, GridSize.Star(1)],
             badge.HAlign(HorizontalAlignment.Center).Margin(0, inset, 0, activity.Kind == ActivityKind.Commit ? 2 : 4).Grid(0, 0),
             (entry.Last ? Empty() : Connector()).Grid(1, 0));
