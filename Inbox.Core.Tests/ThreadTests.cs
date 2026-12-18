@@ -258,8 +258,10 @@ public sealed class ThreadTests
               "state":"OPEN", "reviewDecision":"APPROVED", "timelineItems":{"nodes":[
                 {"__typename":"PullRequestCommit","id":"commit",
                  "commit":{"committedDate":"2026-12-15T01:00:00Z","abbreviatedOid":"524094c",
-                           "url":"https://github.com/org/project/commit/524094c0123456",
-                           "author":{"user":{"login":"contributor","url":"https://github.com/contributor"}}}},
+                           "oid":"524094c0123456789abcdef0123456789abcdef0","messageHeadline":"Update tests",
+                           "url":"https://github.com/org/project/commit/524094c0123456789abcdef0123456789abcdef0",
+                           "author":{"avatarUrl":"https://avatars.githubusercontent.com/u/7",
+                                     "user":{"login":"contributor","url":"https://github.com/contributor"}}}},
                 {"__typename":"PullRequestReview","id":"review","state":"APPROVED",
                  "author":{"login":"reviewer","url":"https://github.com/reviewer"},
                  "url":"https://github.com/org/project/pull/42#pullrequestreview-7","submittedAt":"2026-12-15T03:00:00Z",
@@ -279,8 +281,11 @@ public sealed class ThreadTests
         var review = page.Events[2];
         var file = page.Events[3];
         Assert.AreEqual("524094c", commit.Target);
-        Assert.AreEqual("https://github.com/org/project/commit/524094c0123456", commit.Url?.AbsoluteUri);
+        Assert.AreEqual("524094c0123456789abcdef0123456789abcdef0", commit.CommitSha);
+        Assert.AreEqual("Update tests", commit.Body);
+        Assert.AreEqual($"https://github.com/org/project/commit/{commit.CommitSha}", commit.Url?.AbsoluteUri);
         Assert.AreEqual("https://github.com/contributor", commit.ActorUrl?.AbsoluteUri);
+        Assert.AreEqual("https://avatars.githubusercontent.com/u/7", commit.AvatarUrl?.AbsoluteUri);
         Assert.AreEqual("https://github.com/reviewer", review.ActorUrl?.AbsoluteUri);
         Assert.AreEqual("#pullrequestreview-7", review.Url?.Fragment);
         Assert.AreEqual("dir/test.cs", file.Target);

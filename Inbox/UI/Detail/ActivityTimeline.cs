@@ -23,11 +23,12 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
         // Use the same native ListView as the sidebar. WinUI owns wheel
         // distance, inertia and virtualization for both panes.
         return (ListView(entries, keySelector: e => e.Key,
-                viewBuilder: (entry, _) => entry switch
+                viewBuilder: (entry, index) => entry switch
                 {
                     TimelineEntry.Day day => DayHeader(day),
                     TimelineEntry.Divider divider => ReadDivider(divider, thread.LastReadAt),
-                    TimelineEntry.Event activity => EventRow(thread, activity, badgeSize),
+                    TimelineEntry.Event activity => EventRow(thread, activity, badgeSize, Props.OnError,
+                        index + 1 < entries.Count && entries[index + 1] is TimelineEntry.Event { Activity.Kind: ActivityKind.Commit }),
                     _ => throw new InvalidOperationException("Unknown timeline row."),
                 }) with
             {
@@ -102,28 +103,71 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
             .AutomationId("ReadBoundary").AutomationName(description).FullDescription(tip);
     }
 
-    private static Element EventRow(NotificationThread thread, TimelineEntry.Event entry, double badgeSize)
+    private static Element EventRow(NotificationThread thread, TimelineEntry.Event entry, double badgeSize,
+        Action<string?> onError, bool nextIsCommit)
     {
         var activity = entry.Activity;
-        var fullDateTime = RelativeTime.FormatFullDateTime(activity.Timestamp);
-        var hasBody = !string.IsNullOrWhiteSpace(activity.Body);
-        var comment = hasBody && activity.Kind is ActivityKind.Comment or ActivityKind.Opened or ActivityKind.Review;
-        // The card stroke overlays the top and right edges. Leave four
-        // visible DIPs around the hover surface, including above the divider.
-        var inset = comment ? 5 : 4;
+        var date = RelativeTime.FormatFullDateTime(activity.Timestamp);
+        var commit = activity.Kind == ActivityKind.Commit;
+        var comment = !string.IsNullOrWhiteSpace(activity.Body) &&
+            activity.Kind is ActivityKind.Comment or ActivityKind.Opened or ActivityKind.Review;
+        var inset = commit ? 2 : comment ? 5 : 4;
         var rail = Rail(thread, entry, comment, badgeSize, inset);
-        var heading = Heading(entry, fullDateTime, thread.LastReadAt, badgeSize, inset);
-        var content = comment
-            ? Comment(heading, Component<MarkdownBody, (string, string)>((activity.Body, thread.Repository)))
-            : CompactEvent(heading, activity);
+        var content = commit
+            ? Commit(thread, entry, badgeSize, date, onError)
+            : StandardEvent(thread, entry, badgeSize, date, comment, inset);
+        var gap = entry.Last ? 4 : commit && nextIsCommit ? 0 : 12;
         var row = Grid(columns: [GridSize.Px(badgeSize), GridSize.Star(1)], rows: [GridSize.Auto],
-            rail.Grid(0, 0), content.Margin(12, 0, 0, entry.Last ? 4 : 12).Grid(0, 1));
+            rail.Grid(0, 0), content.Margin(12, 0, 0, gap).Grid(0, 1));
 
         return Border(row)
             .MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
             .PositionInSet(entry.Position, entry.Count).FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
-            .AutomationName($"{(entry.IsNew ? "New, " : "")}{activity.Actor} {activity.Headline}, {fullDateTime}");
+            .AutomationName($"{(entry.IsNew ? "New, " : "")}{activity.Actor} {activity.Headline}, {date}");
+    }
+
+    private static Element Commit(NotificationThread thread, TimelineEntry.Event entry, double size, string date,
+        Action<string?> onError)
+    {
+        var activity = entry.Activity;
+        var avatar = GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, 20, activity.ActorUrl, standalone: true)
+            .Center().AutomationId($"Actor_{activity.Id}");
+        var title = string.IsNullOrWhiteSpace(activity.Body) ? "Untitled commit" : activity.Body;
+        var subject = GitHubLinks.Metadata(title, activity.Url, $"Open commit {title} on GitHub")
+            .FontWeight(Microsoft.UI.Text.FontWeights.Normal).MinWidth(0)
+            .ToolTip(title).AutomationId($"CommitSubject_{activity.Id}");
+        var time = GitHubLinks.Caption(entry.TimeLabel).TextWrapping(TextWrapping.NoWrap)
+            .ToolTip(date).AutomationId($"Time_{activity.Id}");
+        // Keep the age next to short messages. Only the message gives up
+        // width when the subject is long or text scaling is increased.
+        var summary = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
+            subject.Grid(0, 0), time.Margin(8, 0, 0, 0).Grid(0, 1))
+            .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center);
+        var sha = activity.Target is { Length: > 0 } shortId
+            ? GitHubLinks.Metadata(shortId, activity.Url, $"Open commit {shortId} on GitHub", code: true)
+                .FontWeight(Microsoft.UI.Text.FontWeights.Normal)
+                .ToolTip(activity.CommitSha ?? shortId).AutomationId($"Target_{activity.Id}")
+            : Empty();
+        var copy = activity.CommitSha is { Length: > 0 } fullId
+            ? Component<CopyCommitSha, CopyCommitShaProps>(new(fullId, size, onError)).WithKey(activity.Id)
+            : Empty();
+        return Grid(columns: [GridSize.Px(24), GridSize.Star(1), GridSize.Auto,
+                GridSize.Px(entry.IsNew ? 24 : 0), GridSize.Px(size)], rows: [GridSize.Auto],
+            avatar.Grid(0, 0), summary.Margin(6, 0, 12, 0).Grid(0, 1),
+            sha.Grid(0, 2), NewMarker(entry, thread.LastReadAt).Grid(0, 3),
+            copy.Margin(0, 2, 0, 2).Grid(0, 4))
+            .MinHeight(size + 4).Padding(0, 0, 4, 0);
+    }
+
+    private static Element StandardEvent(NotificationThread thread, TimelineEntry.Event entry, double badgeSize,
+        string date, bool comment, double inset)
+    {
+        var activity = entry.Activity;
+        var heading = Heading(entry, date, thread.LastReadAt, badgeSize, inset);
+        return comment
+            ? Comment(heading, Component<MarkdownBody, (string, string)>((activity.Body, thread.Repository)))
+            : CompactEvent(heading, activity);
     }
 
     private static Element Rail(NotificationThread thread, TimelineEntry.Event entry, bool comment, double size,
@@ -135,11 +179,19 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
                 .Size(size, size).CornerRadius(size / 2)
                 .WithBorder(Theme.ControlStrokeSecondary, 1).Background(Theme.CardBackground);
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto, GridSize.Star(1)],
-            badge.HAlign(HorizontalAlignment.Center).Margin(0, inset, 0, 4).Grid(0, 0),
+            badge.HAlign(HorizontalAlignment.Center).Margin(0, inset, 0, activity.Kind == ActivityKind.Commit ? 2 : 4).Grid(0, 0),
             (entry.Last ? Empty() : Connector()).Grid(1, 0));
+    }
 
-        static Element Connector() => Border(Empty()).Width(2).Background(Theme.ControlStrokeSecondary)
-            .HAlign(HorizontalAlignment.Center).VAlign(VerticalAlignment.Stretch);
+    private static Element Connector() => Border(Empty()).Width(2).Background(Theme.ControlStrokeSecondary)
+        .HAlign(HorizontalAlignment.Center).VAlign(VerticalAlignment.Stretch);
+
+    private static Element NewMarker(TimelineEntry.Event entry, DateTimeOffset? lastRead)
+    {
+        if (!entry.IsNew) return Empty();
+        var hint = lastRead is { } read ? $"New since {RelativeTime.FormatFullDateTime(read)}" : "New activity";
+        return Border(Empty()).Size(8, 8).CornerRadius(4).Background(Theme.Accent).Center()
+            .ToolTip(hint).AutomationName("New").AutomationId($"New_{entry.Activity.Id}");
     }
 
     private static Element Heading(TimelineEntry.Event entry, string date, DateTimeOffset? lastRead, double badgeSize,
@@ -150,13 +202,12 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
             strong: true).AutomationId($"Actor_{activity.Id}");
         var action = GitHubLinks.Caption(activity.ActionText).TextWrapping(TextWrapping.NoWrap)
             .TextTrimming(TextTrimming.CharacterEllipsis).WithTrimmedToolTip();
-        var time = GitHubLinks.Caption($"at {RelativeTime.FormatTimeOfDay(activity.Timestamp)}")
+        var time = GitHubLinks.Caption(entry.TimeLabel)
             .TextWrapping(TextWrapping.NoWrap).ToolTip(date).AutomationId($"Time_{activity.Id}");
         Element tail = time.Flex(shrink: 0);
         if (activity.Target is { Length: > 0 } target)
         {
-            var label = activity.Kind == ActivityKind.Commit
-                ? $"Open commit {target} on GitHub" : $"Open discussion on {target} on GitHub";
+            var label = $"Open discussion on {target} on GitHub";
             var link = GitHubLinks.Metadata(target, activity.Url, label, code: true)
                 .AutomationId($"Target_{activity.Id}");
             // Measure the actor and action before the path. Keep the time
@@ -168,12 +219,6 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
         }
         var text = FlexRow(actor.Flex(shrink: 1), action.Flex(shrink: activity.Target == null ? 1 : 0), tail)
             with { Wrap = FlexWrap.NoWrap, AlignItems = FlexAlign.Baseline, ColumnGap = 4 };
-        var hint = lastRead is { } read ? $"New since {RelativeTime.FormatFullDateTime(read)}" : "New activity";
-        var marker = entry.IsNew
-            ? Border(Empty()).Size(8, 8).CornerRadius(4).Background(Theme.Accent)
-                .Center()
-                .ToolTip(hint).AutomationName("New").AutomationId($"New_{activity.Id}")
-            : Empty();
         var open = activity.Url is { } url
             ? BrowserLink.To(Icon(FontIcon(Glyphs.Open, fontSize: badgeSize / 2)), url).Size(badgeSize, badgeSize).Padding(6)
                 .ToolTip("Open on GitHub").AutomationId($"OpenActivity_{activity.Id}")
@@ -181,7 +226,7 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
             : Empty();
         // Align the dot and open button to the badge even without a permalink.
         var commands = Grid(columns: [GridSize.Px(24), GridSize.Px(badgeSize)], rows: [GridSize.Px(badgeSize)],
-            marker.Grid(0, 0), open.Grid(0, 1)).VAlign(VerticalAlignment.Top);
+            NewMarker(entry, lastRead).Grid(0, 0), open.Grid(0, 1)).VAlign(VerticalAlignment.Top);
         return Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
                 text.VAlign(VerticalAlignment.Center).Grid(0, 0), commands.Grid(0, 1))
             .Padding(12, inset, inset, 4);

@@ -5,7 +5,8 @@ public abstract record TimelineEntry(string Key)
 {
     public sealed record Day(DateTime Date, string Label, bool First) : TimelineEntry($"day-{Date:yyyyMMdd}");
     public sealed record Divider(bool NewBelow) : TimelineEntry("last-read");
-    public sealed record Event(ActivityEvent Activity, int Position, int Count, bool First, bool Last, bool IsNew)
+    public sealed record Event(ActivityEvent Activity, int Position, int Count, bool First, bool Last, bool IsNew,
+        string TimeLabel)
         : TimelineEntry(Activity.Id);
 
     public static IReadOnlyList<TimelineEntry> Build(NotificationThread thread,
@@ -23,7 +24,10 @@ public abstract record TimelineEntry(string Key)
             if (newDay) rows.Add(new Day(date, RelativeTime.FormatDayGroup(item.Timestamp, now), i == 0));
             var last = i == sorted.Count - 1 || sorted[i + 1].Timestamp.ToLocalTime().Date != date ||
                 thread.IsNewActivity(sorted[i + 1]) != isNew;
-            rows.Add(new Event(item, i + 1, sorted.Count, newDay || boundary, last, isNew));
+            var time = item.Kind == ActivityKind.Commit
+                ? RelativeTime.FormatAge(item.Timestamp, now, compact: true)
+                : $"at {RelativeTime.FormatTimeOfDay(item.Timestamp)}";
+            rows.Add(new Event(item, i + 1, sorted.Count, newDay || boundary, last, isNew, time));
         }
         return rows;
     }

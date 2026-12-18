@@ -57,6 +57,13 @@ public sealed class GitHubLiveTests
             {
                 if (activity.Kind is ActivityKind.Commit or ActivityKind.Review or ActivityKind.Comment)
                     Assert.IsNotNull(activity.Url);
+                if (activity.Kind == ActivityKind.Commit)
+                {
+                    Assert.IsNotNull(activity.CommitSha);
+                    Assert.IsNotNull(activity.Target);
+                    Assert.StartsWith(activity.Target, activity.CommitSha);
+                    Assert.IsGreaterThan(activity.Target.Length, activity.CommitSha.Length);
+                }
                 if (activity.ActorUrl != null) Assert.AreEqual("github.com", activity.ActorUrl.Host);
             }
             Console.WriteLine($"{thread.Kind} timeline returned {timeline.Events.Count} entries.");

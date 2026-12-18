@@ -24,7 +24,12 @@ internal sealed partial class GitHubApi
             ... on MergedEvent { id url createdAt actor { login url } }
             ... on ConvertToDraftEvent { id url createdAt actor { login url } }
             ... on ReadyForReviewEvent { id url createdAt actor { login url } }
-            ... on PullRequestCommit { id commit { url abbreviatedOid messageHeadline committedDate author { name user { login url } } } }
+            ... on PullRequestCommit {
+              id commit {
+                url oid abbreviatedOid messageHeadline committedDate
+                author { name avatarUrl(size: 80) user { login url } }
+              }
+            }
             ... on PullRequestReview {
               id url author { login url avatarUrl(size: 80) } submittedAt state body
               comments(last: 50) { {{ReviewComments}} }
@@ -160,7 +165,8 @@ internal sealed partial class GitHubApi
                     if (Field(commit, "committedDate") is { ValueKind: JsonValueKind.String } committed)
                         events.Add(new ActivityEvent(node.GetProperty("id").GetString()!, ActivityKind.Commit,
                             login, committed.GetDateTimeOffset(), "committed", Text(commit, "messageHeadline") ?? "",
-                            GitHubUrl(Field(author, "user")), GitHubUrl(commit), Text(commit, "abbreviatedOid")));
+                            GitHubUrl(Field(author, "user")), GitHubUrl(commit), Text(commit, "abbreviatedOid"),
+                            AvatarUrl(author), CommitSha: Text(commit, "oid")));
                     break;
                 case "ClosedEvent":
                     Add(node, ActivityKind.Closed, isPr ? "closed this pull request" : "closed this issue");

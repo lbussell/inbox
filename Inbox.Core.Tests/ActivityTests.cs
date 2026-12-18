@@ -113,6 +113,44 @@ public sealed class ActivityTests
     }
 
     [TestMethod]
+    public void CommitsWithTheSameMessageKeepTheirOwnAgeAndReadState()
+    {
+        var recent = new ActivityEvent("first", ActivityKind.Commit, "sam", Now.AddHours(-3),
+            "committed", "Merge main", Target: "40b56e1");
+        var old = recent with { Id = "second", Timestamp = Now.AddDays(-3), Target = "aa15ae0" };
+        var comment = new ActivityEvent("comment", ActivityKind.Comment, "pat", Now, "commented", "Thanks");
+        var rows = TimelineEntry.Build(Pull, [comment, recent, old], Now);
+        var events = rows.OfType<TimelineEntry.Event>().ToArray();
+        Assert.AreEqual($"at {RelativeTime.FormatTimeOfDay(Now)}", events[0].TimeLabel);
+        Assert.AreEqual("3h ago", events[1].TimeLabel);
+        Assert.AreEqual("3d ago", events[2].TimeLabel);
+        Assert.IsTrue(events[1].IsNew);
+        Assert.IsFalse(events[2].IsNew);
+        Assert.HasCount(1, rows.OfType<TimelineEntry.Divider>().ToArray());
+        Assert.AreNotEqual(events[1].Key, events[2].Key);
+        Assert.AreEqual("4h ago", TimelineEntry.Build(Pull, [recent], Now.AddHours(1))
+            .OfType<TimelineEntry.Event>().Single().TimeLabel);
+    }
+
+    [TestMethod]
+    public void UnlinkedCommitAuthorKeepsTheGitNameWithoutInventingAProfile()
+    {
+        var commit = new
+        {
+            committedDate = Now, messageHeadline = "Fix paths", abbreviatedOid = "7f445dc",
+            author = new { name = "Pat Doe", avatarUrl = "https://other.example/avatar" },
+        };
+        var item = new { __typename = "PullRequestCommit", id = "id", commit };
+        var data = JsonSerializer.SerializeToElement(new { timelineItems = new { nodes = new[] { item } } });
+        var activity = GitHubApi.ReadTimeline(data, true, false).Events.Single();
+        Assert.AreEqual("Pat Doe", activity.Actor);
+        Assert.IsNull(activity.ActorUrl);
+        Assert.IsNull(activity.AvatarUrl);
+        Assert.IsNull(activity.CommitSha);
+        Assert.AreEqual("7f445dc", activity.Target);
+    }
+
+    [TestMethod]
     public void OnlyGitHubAvatarUrlsAreUsed()
     {
         var subject = JsonSerializer.SerializeToElement(new

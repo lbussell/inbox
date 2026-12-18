@@ -18,7 +18,8 @@ public sealed record ActivityEvent(
     Uri? Url = null,
     string? Target = null,
     Uri? AvatarUrl = null,
-    string? ReviewState = null)
+    string? ReviewState = null,
+    string? CommitSha = null)
 {
     public string Headline => string.IsNullOrEmpty(Target) ? ActionText : $"{ActionText} {Target}";
 }

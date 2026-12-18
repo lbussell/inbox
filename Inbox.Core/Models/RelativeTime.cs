@@ -63,7 +63,7 @@ public static class RelativeTime
             CultureInfo.CurrentCulture);
     }
 
-    public static string FormatAge(DateTimeOffset timestamp, DateTimeOffset now)
+    public static string FormatAge(DateTimeOffset timestamp, DateTimeOffset now, bool compact = false)
     {
         var elapsed = now - timestamp;
         if (elapsed.TotalMinutes < 1) return "just now";
@@ -75,7 +75,8 @@ public static class RelativeTime
         return "on " + local.ToString(local.Year == now.ToLocalTime().Year ? "MMM d" : "MMM d, yyyy",
             CultureInfo.CurrentCulture);
 
-        static string Ago(int count, string unit) => $"{count} {unit}{(count == 1 ? "" : "s")} ago";
+        string Ago(int count, string unit) => compact ? $"{count}{unit[0]} ago" :
+            $"{count} {unit}{(count == 1 ? "" : "s")} ago";
     }
 
     public static string FormatTimeOfDay(DateTimeOffset timestamp) =>

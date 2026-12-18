@@ -9,17 +9,19 @@ namespace Inbox.UI.Shared;
 
 internal static class ThreadActions
 {
-    public static void CopyText(string text, Action<string?> onError)
+    public static bool CopyText(string text, Action<string?> onError)
     {
         try
         {
             var package = new DataPackage();
             package.SetText(text);
             Clipboard.SetContent(package);
+            return true;
         }
         catch (Exception)
         {
             onError("Couldn’t copy to the clipboard. Please try again.");
+            return false;
         }
     }
 
@@ -75,6 +77,8 @@ internal static class ThreadActions
             menu.Items.Add(Command("Open on GitHub", () => Open(url, onError), Glyphs.Open));
             menu.Items.Add(Command("Copy link", () => CopyText(url.AbsoluteUri, onError), Glyphs.Link));
         }
+        if (activity.CommitSha is { Length: > 0 } sha)
+            menu.Items.Add(Command("Copy full SHA", () => CopyText(sha, onError), Glyphs.Copy));
         menu.Items.Add(Command("Copy message", () =>
             CopyText($"{activity.Actor} {activity.Headline}\n{activity.Body}", onError), Glyphs.Copy));
         return menu;

@@ -123,7 +123,7 @@ internal sealed class Conversation : Component<NotificationDetailPaneProps>
                 : items.OrderBy(a => a.Timestamp)).ToArray();
         }, page, p.SortOrder);
         var entries = UseMemo(() => TimelineEntry.Build(thread, events, p.Now),
-            events, p.Now.Date, thread.Section, thread.LastReadAt?.UtcTicks ?? 0, thread.IsNewThread);
+            events, p.Now, thread.Section, thread.LastReadAt?.UtcTicks ?? 0, thread.IsNewThread);
 
         Element feedback;
         if (resource is AsyncValue<TimelinePage>.Error error)

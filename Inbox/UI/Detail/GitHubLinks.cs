@@ -57,7 +57,7 @@ internal static class GitHubLinks
         return link;
     }
 
-    public static Element Avatar(string actor, Uri? avatar, double size, Uri? profile)
+    public static Element Avatar(string actor, Uri? avatar, double size, Uri? profile, bool standalone = false)
     {
         // Transparent GitHub avatars need an opaque surface, especially in dark
         // mode. PersonPicture draws initials behind transparent image pixels.
@@ -67,11 +67,13 @@ internal static class GitHubLinks
                 face.Grid(0, 0),
                 Border(Empty()).CornerRadius(radius).WithBorder(Theme.SecondaryText, 1).Grid(0, 0))
             .Size(size, size).AccessibilityHidden();
-        if (profile == null) return picture;
-        // The adjacent name supplies the keyboard link to the same profile.
-        return BrowserLink.To(picture, profile).Padding(0).BorderThickness(0).CornerRadius(radius)
-            .MinWidth(0).MinHeight(0).Size(size, size).IsTabStop(false)
-            .AutomationName($"Open {actor} on GitHub").ToolTip(profile.AbsoluteUri);
+        if (profile == null) return picture.ToolTip(actor);
+        // Most avatars have an adjacent author link. A commit's avatar is
+        // the only profile link, so it needs its own keyboard stop and name.
+        var target = standalone ? Math.Max(24, size) : size;
+        return BrowserLink.To(picture, profile).Padding(0).BorderThickness(0).CornerRadius(target / 2)
+            .MinWidth(0).MinHeight(0).Size(target, target).IsTabStop(standalone)
+            .AutomationName($"Open {actor} on GitHub").ToolTip(standalone ? actor : profile.AbsoluteUri);
     }
 }
 
