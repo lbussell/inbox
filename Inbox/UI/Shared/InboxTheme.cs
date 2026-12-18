@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Markup;
+using Microsoft.UI.Xaml.Media;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Shared;
@@ -64,6 +65,9 @@ internal static class InboxTheme
     }
 
     public static TextBlockElement SecondaryBody(string text) => Body(text).Foreground(Theme.SecondaryText);
+
+    public static BorderElement WithCardElevation(this BorderElement surface) =>
+        surface.Translation(0, 0, 4).Set(border => border.Shadow ??= new ThemeShadow());
 
     public static Element NewLabel() =>
         Body("New").SemiBold().Foreground(Theme.AccentText)

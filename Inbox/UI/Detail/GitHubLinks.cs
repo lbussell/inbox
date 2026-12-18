@@ -61,12 +61,9 @@ internal static class GitHubLinks
     {
         // Transparent GitHub avatars need an opaque surface, especially in dark
         // mode. PersonPicture draws initials behind transparent image pixels.
-        var radius = size / 2;
         var face = Component<AvatarFace, (string, Uri?, double)>((actor, avatar, size));
-        var picture = Grid(columns: [GridSize.Star(1)], rows: [GridSize.Star(1)],
-                face.Grid(0, 0),
-                Border(Empty()).CornerRadius(radius).WithBorder(Theme.SecondaryText, 1).Grid(0, 0))
-            .Size(size, size).AccessibilityHidden();
+        var picture = Border(face).Background(InboxTheme.AvatarSurface).CornerRadius(size / 2)
+            .Size(size, size).WithCardElevation().AccessibilityHidden();
         if (profile == null) return picture.ToolTip(actor);
         // Most avatars have an adjacent author link. A commit's avatar is
         // the only profile link, so it needs its own keyboard stop and name.
@@ -94,7 +91,6 @@ internal sealed class AvatarFace : Component<(string Actor, Uri? Avatar, double 
         }, brush);
         if (brush == null || failed == avatar)
             return (PersonPicture() with { DisplayName = actor }).Size(size, size);
-        return Border(Border(Empty()).CornerRadius(size / 2).Background(brush))
-            .Background(InboxTheme.AvatarSurface).CornerRadius(size / 2).Size(size, size);
+        return Border(Empty()).CornerRadius(size / 2).Background(brush);
     }
 }

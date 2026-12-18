@@ -202,7 +202,7 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
         var badge = comment ? GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, size, activity.ActorUrl) :
             Border(Octicons.Event(activity, thread, size * 0.625).Center())
                 .Size(size, size).CornerRadius(size / 2)
-                .WithBorder(Theme.ControlStrokeSecondary, 1).Background(Theme.CardBackground);
+                .Background(Theme.CardBackground).WithCardElevation();
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto, GridSize.Star(1)],
             badge.HAlign(HorizontalAlignment.Center).Margin(0, inset, 0, activity.Kind == ActivityKind.Commit ? 2 : 4).Grid(0, 0),
             (entry.Last ? Empty() : Connector()).Grid(1, 0));
@@ -268,8 +268,7 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
     {
         var card = Border(Empty()).Background(Theme.CardBackground)
             .WithBorder(Theme.CardStroke, 1).CornerRadius(InboxTheme.ControlCornerRadius)
-            .Translation(0, 0, 4)
-            .Set(border => border.Shadow ??= new ThemeShadow());
+            .WithCardElevation();
         var content = VStack(0, heading, Border(Empty()).Height(1).Background(Theme.DividerStroke),
             Border(body).Padding(12));
         return Grid(columns: [GridSize.Star(1)], rows: [GridSize.Auto], card.Grid(0, 0), content.Grid(0, 0));
