@@ -10,7 +10,6 @@ namespace Inbox.State;
 internal sealed record InboxUiState(
     InboxSection Section = InboxSection.Inbox,
     NotificationRange Range = default,
-    DateGroup Collapsed = DateGroup.None,
     string? SelectedThreadId = null,
     bool NarrowShowDetail = false,
     bool NarrowSearchOpen = false);
@@ -20,8 +19,9 @@ internal sealed record InboxActions(
     Action<InboxSection> SetSection,
     Action<ThreadFilters> SetFilters,
     Action<NotificationRange> SetRange,
-    Action<DateGroup> ToggleGroup,
-    Func<IReadOnlyList<NotificationThread>, Task> LoadDetails,
+    Action<bool> SetRepositoryPickerOpen,
+    Action LoadEarlier,
+    Func<IReadOnlyList<NotificationThread>, CancellationToken, Task> LoadDetails,
     Action<NotificationThread, InboxSection> Move,
     Action MoveAllToDone,
     Action CancelMoves,
@@ -54,10 +54,10 @@ internal abstract class InboxComponent : Component
     }
 
     protected (InboxSnapshot Snapshot, Action Refresh, CancellationToken Lifetime) UseInboxData(
-        INotificationService service, NotificationRange selection, DateOnly today)
+        INotificationService service, InboxSection section, NotificationRange selection, DateOnly today)
     {
         var index = UseRef(selection);
-        var range = InboxSelectors.IndexFor(index.Current, selection, today);
+        var range = InboxSelectors.IndexFor(index.Current, selection, today, service.Snapshot.Progress(section).IndexedFrom);
         index.Current = range;
         var lifetime = UseMemo(() => new CancellationTokenSource(), service, range);
         var token = lifetime.Token;
@@ -115,8 +115,40 @@ internal abstract class InboxComponent : Component
 
         var threads = UseMemo(() => selection == range ? snapshot.Threads :
             InboxSelectors.WithinDates(snapshot.Threads, selection, today), selection, range, snapshot.Threads, today);
-        var view = selection == range ? snapshot : snapshot with { Threads = threads };
+        var view = snapshot;
+        if (selection != range)
+        {
+            var covered = snapshot.Progress(section) with { HasEarlier = false, HasLoadedAllPages = true };
+            view = section == InboxSection.Done ? snapshot with { Threads = threads, Done = covered }
+                : snapshot with { Threads = threads, Active = covered };
+        }
         return (view, UseStableCallback(() => _ = Load(incremental: false)), token);
+    }
+
+    // Full-range operations need every title. Stop paging when the user
+    // clears the search, leaves Read or closes the repository picker.
+    protected void UseFullIndex(INotificationService service, InboxSnapshot snapshot, InboxSection section, bool requested,
+        CancellationToken lifetime)
+    {
+        var source = UseMemo(() => requested ? CancellationTokenSource.CreateLinkedTokenSource(lifetime) : null,
+            requested, section, lifetime);
+        UseEffect(() => () =>
+        {
+            source?.Cancel();
+            source?.Dispose();
+        }, source);
+        var ready = snapshot.Progress(section).HasEarlier && !snapshot.IsRefreshing && snapshot.RefreshError == null;
+        UseEffect(() =>
+        {
+            if (ready && source != null) _ = Complete(source.Token);
+            return () => { };
+
+            async Task Complete(CancellationToken token)
+            {
+                try { await service.LoadEarlierAsync(section, true, token); }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            }
+        }, ready, source, service);
     }
 
     protected DateGroup UseFilterDetails(INotificationService service, InboxSnapshot snapshot, InboxSection section,
@@ -128,7 +160,8 @@ internal abstract class InboxComponent : Component
             filters, section, snapshot.Threads);
         var pending = UseMemo(() => ThreadGroup.AwaitingDetails(candidates, today, firstDayOfWeek, TimeZoneInfo.Local),
             candidates, today, firstDayOfWeek);
-        var waiting = snapshot.CoversRange && pending != DateGroup.None;
+        var complete = snapshot.Progress(section).CoversRange;
+        var waiting = complete && pending != DateGroup.None;
         UseEffect(() =>
         {
             if (!waiting || snapshot.IsRefreshing)
@@ -156,7 +189,7 @@ internal abstract class InboxComponent : Component
             }
         }, filters, section, range, waiting, snapshot.IsRefreshing, lifetime);
         // A failed index has no more pages coming until retry.
-        return !snapshot.CoversRange && snapshot.RefreshError != null ? DateGroup.None : pending;
+        return !complete && snapshot.RefreshError != null ? DateGroup.None : pending;
     }
 
     protected (T Value, Action<T> SetValue) UseSetting<T>(ISettingsStore store, string key, T fallback)

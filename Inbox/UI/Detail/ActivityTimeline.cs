@@ -6,18 +6,20 @@ using Microsoft.UI.Reactor.Layout;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
-using MenuFlyoutItemBase = Microsoft.UI.Reactor.Core.MenuFlyoutItemBase;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
 
-internal static class ActivityTimeline
+internal sealed record ActivityTimelineProps(NotificationThread Thread, IReadOnlyList<TimelineEntry> Entries,
+    double HorizontalPadding, double BadgeSize, Action<string?> OnError);
+
+internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
 {
     public const double ColumnMaxWidth = 920.0;
 
-    public static Element Build(NotificationThread thread, IReadOnlyList<TimelineEntry> entries,
-        double horizontalPadding, double badgeSize, Action<string?> onError)
+    public override Element Render()
     {
+        var (thread, entries, horizontalPadding, badgeSize, _) = Props;
         // Use the same native ListView as the sidebar. WinUI owns wheel
         // distance, inertia and virtualization for both panes.
         return (ListView(entries, keySelector: e => e.Key,
@@ -25,7 +27,7 @@ internal static class ActivityTimeline
                 {
                     TimelineEntry.Day day => DayHeader(day),
                     TimelineEntry.Divider divider => ReadDivider(divider, thread.LastReadAt),
-                    TimelineEntry.Event activity => EventRow(thread, activity, badgeSize, onError),
+                    TimelineEntry.Event activity => EventRow(thread, activity, badgeSize),
                     _ => throw new InvalidOperationException("Unknown timeline row."),
                 }) with
             {
@@ -50,15 +52,14 @@ internal static class ActivityTimeline
             .AutomationName($"{thread.Title}, activity timeline");
     }
 
-    // Keyboard context requests target the ListViewItem, while a mouse
-    // targets the content. Clear the menu when WinUI recycles the container.
-    private static void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    // The container is the keyboard and pointer target. Get its data from
+    // the same source as the list, including after a sort or recycle.
+    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        var container = args.ItemContainer;
-        var template = container.ContentTemplateRoot as ContentControl;
-        var row = args.InRecycleQueue ? null : template?.Content as FrameworkElement;
-        container.ContextFlyout = row?.ContextFlyout;
-        container.IsTabStop = row?.ContextFlyout != null;
+        var entry = !args.InRecycleQueue && args.ItemIndex >= 0 && args.ItemIndex < Props.Entries.Count
+            ? Props.Entries[args.ItemIndex] as TimelineEntry.Event : null;
+        args.ItemContainer.ContextFlyout = entry == null ? null : ThreadActions.ActivityMenu(entry.Activity, Props.OnError);
+        args.ItemContainer.IsTabStop = entry != null;
     }
 
     private static Element DayHeader(TimelineEntry.Day day) =>
@@ -101,8 +102,7 @@ internal static class ActivityTimeline
             .AutomationId("ReadBoundary").AutomationName(description).FullDescription(tip);
     }
 
-    private static Element EventRow(NotificationThread thread, TimelineEntry.Event entry, double badgeSize,
-        Action<string?> onError)
+    private static Element EventRow(NotificationThread thread, TimelineEntry.Event entry, double badgeSize)
     {
         var activity = entry.Activity;
         var fullDateTime = RelativeTime.FormatFullDateTime(activity.Timestamp);
@@ -111,45 +111,26 @@ internal static class ActivityTimeline
         // The card stroke overlays the top and right edges. Leave four
         // visible DIPs around the hover surface, including above the divider.
         var inset = comment ? 5 : 4;
-        var rail = Rail(thread, entry, comment, badgeSize, inset, onError);
-        var heading = Heading(entry, fullDateTime, thread.LastReadAt, badgeSize, inset, onError);
+        var rail = Rail(thread, entry, comment, badgeSize, inset);
+        var heading = Heading(entry, fullDateTime, thread.LastReadAt, badgeSize, inset);
         var content = comment
             ? Comment(heading, Component<MarkdownBody, (string, string)>((activity.Body, thread.Repository)))
             : CompactEvent(heading, activity);
         var row = Grid(columns: [GridSize.Px(badgeSize), GridSize.Star(1)], rows: [GridSize.Auto],
             rail.Grid(0, 0), content.Margin(12, 0, 0, entry.Last ? 4 : 12).Grid(0, 1));
 
-        var actions = new List<MenuFlyoutItemBase>();
-        if (activity.Url is { } url)
-        {
-            actions.Add(MenuItem("Open on GitHub", () => ThreadActions.Open(url, onError)) with
-            {
-                IconElement = FontIcon(Glyphs.Open, fontSize: 16),
-            });
-            actions.Add(MenuItem("Copy link", () => ThreadActions.CopyText(url.AbsoluteUri, onError)) with
-            {
-                IconElement = FontIcon(Glyphs.Link, fontSize: 16),
-            });
-        }
-        actions.Add(MenuItem("Copy message", () =>
-            ThreadActions.CopyText($"{activity.Actor} {activity.Headline}\n{activity.Body}", onError)) with
-        {
-            IconElement = FontIcon(Glyphs.Copy, fontSize: 16),
-        });
-
         return Border(row)
             .MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
-            .WithContextFlyout(MenuItems(actions.ToArray()))
             .PositionInSet(entry.Position, entry.Count).FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
             .AutomationName($"{(entry.IsNew ? "New, " : "")}{activity.Actor} {activity.Headline}, {fullDateTime}");
     }
 
     private static Element Rail(NotificationThread thread, TimelineEntry.Event entry, bool comment, double size,
-        double inset, Action<string?> onError)
+        double inset)
     {
         var activity = entry.Activity;
-        var badge = comment ? GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, size, activity.ActorUrl, onError) :
+        var badge = comment ? GitHubLinks.Avatar(activity.Actor, activity.AvatarUrl, size, activity.ActorUrl) :
             Border(Octicons.Event(activity, thread, size * 0.625).Center())
                 .Size(size, size).CornerRadius(size / 2)
                 .WithBorder(Theme.ControlStrokeSecondary, 1).Background(Theme.CardBackground);
@@ -162,11 +143,11 @@ internal static class ActivityTimeline
     }
 
     private static Element Heading(TimelineEntry.Event entry, string date, DateTimeOffset? lastRead, double badgeSize,
-        double inset, Action<string?> onError)
+        double inset)
     {
         var activity = entry.Activity;
         var actor = GitHubLinks.Metadata(activity.Actor, activity.ActorUrl, $"Open {activity.Actor} on GitHub",
-            onError, strong: true).AutomationId($"Actor_{activity.Id}");
+            strong: true).AutomationId($"Actor_{activity.Id}");
         var action = GitHubLinks.Caption(activity.ActionText).TextWrapping(TextWrapping.NoWrap)
             .TextTrimming(TextTrimming.CharacterEllipsis).WithTrimmedToolTip();
         var time = GitHubLinks.Caption($"at {RelativeTime.FormatTimeOfDay(activity.Timestamp)}")
@@ -176,7 +157,7 @@ internal static class ActivityTimeline
         {
             var label = activity.Kind == ActivityKind.Commit
                 ? $"Open commit {target} on GitHub" : $"Open discussion on {target} on GitHub";
-            var link = GitHubLinks.Metadata(target, activity.Url, label, onError, code: true)
+            var link = GitHubLinks.Metadata(target, activity.Url, label, code: true)
                 .AutomationId($"Target_{activity.Id}");
             // Measure the actor and action before the path. Keep the time
             // adjacent to a short target and reserve its full width.
@@ -194,8 +175,7 @@ internal static class ActivityTimeline
                 .ToolTip(hint).AutomationName("New").AutomationId($"New_{activity.Id}")
             : Empty();
         var open = activity.Url is { } url
-            ? Button(Icon(FontIcon(Glyphs.Open, fontSize: badgeSize / 2)), () => ThreadActions.Open(url, onError))
-                .BrowserLink().SubtleButton().Size(badgeSize, badgeSize).Padding(6)
+            ? BrowserLink.To(Icon(FontIcon(Glyphs.Open, fontSize: badgeSize / 2)), url).Size(badgeSize, badgeSize).Padding(6)
                 .ToolTip("Open on GitHub").AutomationId($"OpenActivity_{activity.Id}")
                 .AutomationName($"Open {activity.Actor}’s activity on GitHub, {date}")
             : Empty();

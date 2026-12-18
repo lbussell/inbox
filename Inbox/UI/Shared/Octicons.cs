@@ -1,8 +1,9 @@
-using System.Text;
+using System.Xml.Linq;
 using Inbox.Models;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.UI;
@@ -61,19 +62,19 @@ internal static class Octicons
     // Use WinUI's SVG renderer directly. Converting SVG commands to PathIcon
     // geometry changes the origin of some relative moves after a closed path.
     private static Element Build(string name, ThemeRef color, double size = 16) =>
-        Border(Empty()).Size(size, size)
-            .Set(image =>
+        XamlHost(static () => new ImageIcon(), image =>
             {
                 image.Tag = (name, color, size);
                 SetSource(image, null);
-            })
+            }, nameof(Octicons))
+            .Size(size, size)
             .OnMount(image => image.ActualThemeChanged += SetSource)
             .OnUnmount(image => image.ActualThemeChanged -= SetSource)
             .AccessibilityHidden();
 
     private static void SetSource(FrameworkElement element, object? _)
     {
-        if (element is not Microsoft.UI.Xaml.Controls.Border image || image.Tag is not (string name, ThemeRef tint, double size))
+        if (element is not ImageIcon image || image.Tag is not (string name, ThemeRef tint, double size))
             return;
 
         var brush = ThemeRef.Resolve(tint.ResourceKey, image.ActualTheme == ElementTheme.Dark) as SolidColorBrush;
@@ -81,26 +82,26 @@ internal static class Octicons
             Windows.UI.ViewManagement.UIColorType.Foreground);
         if (!Sources.TryGetValue((name, color, size), out var source))
         {
-            using var resource = typeof(Octicons).Assembly.GetManifestResourceStream($"Inbox.Assets.Octicons.{name}-16.svg")!;
-            using var reader = new StreamReader(resource);
-            var svg = reader.ReadToEnd().Replace("<svg ", $"<svg fill=\"#{color.R:X2}{color.G:X2}{color.B:X2}\" ");
-            // Turn the original Octicon along the vertical timeline rail.
-            if (name == "git-commit") svg = svg.Replace("<path ", "<path transform=\"rotate(90 8 8)\" ");
             // Render at twice the intended size so each pixel at 100% scale
             // blends four samples, including on the thin vertical commit rail.
-            svg = svg.Replace("width=\"16\" height=\"16\"",
-                FormattableString.Invariant($"width=\"{size}\" height=\"{size}\""));
             source = new SvgImageSource { RasterizePixelWidth = size * 2, RasterizePixelHeight = size * 2 };
             Sources[(name, color, size)] = source;
-            LoadSvg(source, svg);
+            LoadSvg(source, name, color);
         }
-        if (image.Background is not ImageBrush existing || existing.ImageSource != source)
-            image.Background = new ImageBrush { ImageSource = source, Stretch = Stretch.Uniform };
+        if (image.Source != source) image.Source = source;
     }
 
-    private static async void LoadSvg(SvgImageSource source, string svg)
+    private static async void LoadSvg(SvgImageSource source, string name, Color color)
     {
-        using var buffer = new MemoryStream(Encoding.UTF8.GetBytes(svg));
+        using var resource = typeof(Octicons).Assembly.GetManifestResourceStream($"Inbox.Assets.Octicons.{name}-16.svg")!;
+        var svg = XElement.Load(resource);
+        svg.SetAttributeValue("fill", $"#{color.R:X2}{color.G:X2}{color.B:X2}");
+        if (name == "git-commit")
+            foreach (var path in svg.Elements(svg.Name.Namespace + "path"))
+                path.SetAttributeValue("transform", "rotate(90 8 8)");
+        using var buffer = new MemoryStream();
+        svg.Save(buffer, SaveOptions.DisableFormatting);
+        buffer.Position = 0;
         using var stream = buffer.AsRandomAccessStream();
         await source.SetSourceAsync(stream);
     }

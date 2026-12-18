@@ -22,13 +22,17 @@ public sealed class SidebarTests
         var yesterday = new NotificationRange(Period.Yesterday);
         var week = new NotificationRange(Period.Last7Days);
         var quarter = new NotificationRange(Period.Last90Days);
-        Assert.AreEqual(month, InboxSelectors.IndexFor(month, yesterday, today));
-        Assert.AreEqual(month, InboxSelectors.IndexFor(month, week, today));
-        Assert.AreEqual(quarter, InboxSelectors.IndexFor(month, quarter, today));
+        Assert.AreEqual(month, InboxSelectors.IndexFor(month, yesterday, today, today.AddDays(-29)));
+        Assert.AreEqual(month, InboxSelectors.IndexFor(month, week, today, today.AddDays(-29)));
+        Assert.AreEqual(quarter, InboxSelectors.IndexFor(month, quarter, today, today.AddDays(-29)));
         var custom = new NotificationRange(Period.Custom, today.AddDays(-29), today.AddDays(-28));
-        Assert.AreEqual(month, InboxSelectors.IndexFor(month, custom, today));
-        Assert.AreEqual(custom, InboxSelectors.IndexFor(month, custom, today.AddDays(1)));
-        Assert.AreEqual(month, InboxSelectors.IndexFor(custom, month, today));
+        Assert.AreEqual(month, InboxSelectors.IndexFor(month, custom, today, today.AddDays(-29)));
+        Assert.AreEqual(custom, InboxSelectors.IndexFor(month, custom, today.AddDays(1), today.AddDays(-29)));
+        Assert.AreEqual(month, InboxSelectors.IndexFor(custom, month, today, today.AddDays(-29)));
+
+        Assert.AreEqual(yesterday, InboxSelectors.IndexFor(month, yesterday, today, today));
+        Assert.AreEqual(week, InboxSelectors.IndexFor(month, week, today, null));
+        Assert.AreEqual(month, InboxSelectors.IndexFor(month, yesterday, today, today.AddDays(-1)));
 
         NotificationThread[] rows = [Row(1), Row(2, 1), Row(3, 6), Row(4, 7), Row(5, 1), Row(6, 28), Row(7, 29)];
         var dayRows = InboxSelectors.WithinDates(rows, yesterday, today);
@@ -39,49 +43,81 @@ public sealed class SidebarTests
     }
 
     [TestMethod]
-    public void LargeCalendarChangesKeepHeaderKeysAndNeverResetTheList()
+    public void LargeListKeepsEveryMatchAndStableKeysWhenDetailsArrive()
     {
-        var rows = Enumerable.Range(1, 250).Select(n => Row(n, n < 20 ? 0 : n < 200 ? 1 : 20)).ToArray();
-        var expanded = InboxSelectors.Group(rows, Now, DateGroup.None, DateGroup.None);
-        var collapsed = InboxSelectors.Group(rows, Now, DateGroup.Yesterday, DateGroup.None);
-        Assert.HasCount(70, collapsed.Visible);
-        Assert.AreEqual(250, collapsed.Total);
-        var keys = new ObservableCollection<string>(expanded.Rows.Select(t => t.Key));
-        var changes = new List<NotifyCollectionChangedEventArgs>();
-        keys.CollectionChanged += (_, change) => changes.Add(change);
-
-        Update(collapsed);
-        Assert.HasCount(180, changes);
-        Assert.IsTrue(changes.All(c => c.Action == NotifyCollectionChangedAction.Remove &&
-            c.OldItems is [string key] && !key.StartsWith("group-")));
-        changes.Clear();
-        Update(expanded);
-        Assert.HasCount(180, changes);
-        Assert.IsTrue(changes.All(c => c.Action == NotifyCollectionChangedAction.Add));
-        changes.Clear();
-        var hydrated = rows.Select(t => t with { NewActivity = "Checks failed" }).ToArray();
-        Update(InboxSelectors.Group(hydrated, Now, DateGroup.None, DateGroup.None));
-        Assert.IsEmpty(changes);
-
-        void Update(InboxList list)
-        {
-            InboxSelectors.UpdateKeys(keys, list.Rows, list.Rows.ToDictionary(r => r.Key));
-            CollectionAssert.AreEqual(list.Rows.Select(r => r.Key).ToArray(), keys.ToArray());
-        }
+        var rows = Enumerable.Range(1, 2000).Select(n => Row(n, n / 100)).ToArray();
+        var list = InboxSelectors.Group(rows, Now, DateGroup.None);
+        var updated = rows.Select(t => t with { NewActivity = "Checks failed" }).ToArray();
+        var refreshed = InboxSelectors.Group(updated, Now, DateGroup.None);
+        Assert.AreSame(rows, list.Matches);
+        Assert.HasCount(rows.Length, list.Rows.Where(r => r.Thread != null).ToArray());
+        CollectionAssert.AllItemsAreUnique(list.Rows.Select(r => r.Key).ToArray());
+        CollectionAssert.AreEqual(list.Rows.Select(r => r.Key).ToArray(), refreshed.Rows.Select(r => r.Key).ToArray());
     }
 
     [TestMethod]
-    public void PendingHeadersCanBeCollapsedBeforeTheirContentArrives()
+    public void PagingIntoALargeGroupKeepsExistingKeysAndSelection()
+    {
+        var initial = Enumerable.Range(1, 50).Select(n => Row(n)).ToArray();
+        var pending = DateGroup.Today | DateGroup.Yesterday;
+        var list = InboxSelectors.Group(initial, Now, pending);
+        var keys = new ObservableCollection<string>(list.Rows.Select(row => row.Key));
+        var changes = new List<NotifyCollectionChangedAction>();
+        keys.CollectionChanged += (_, change) => changes.Add(change.Action);
+        var next = InboxSelectors.Group([.. initial, .. Enumerable.Range(51, 50).Select(n => Row(n))], Now, pending);
+        InboxSelectors.UpdateKeys(keys, next.Rows, next.Rows.ToDictionary(row => row.Key));
+        Assert.HasCount(50, changes);
+        Assert.IsTrue(changes.All(change => change == NotifyCollectionChangedAction.Add));
+        CollectionAssert.AreEqual(next.Rows.Select(row => row.Key).ToArray(), keys.ToArray());
+
+        changes.Clear();
+        var reordered = InboxSelectors.Group([Row(90), Row(1), Row(2), Row(3)], Now, DateGroup.None);
+        InboxSelectors.UpdateKeys(keys, reordered.Rows, reordered.Rows.ToDictionary(row => row.Key));
+        Assert.DoesNotContain(NotifyCollectionChangedAction.Reset, changes);
+        CollectionAssert.AreEqual(reordered.Rows.Select(row => row.Key).ToArray(), keys.ToArray());
+    }
+
+    [TestMethod]
+    public void AutoPagingRequiresScrollingNearTheLastThreadAndIgnoresPendingHeaders()
+    {
+        var pending = DateGroup.Today | DateGroup.Yesterday | DateGroup.EarlierThisWeek |
+            DateGroup.EarlierThisMonth | DateGroup.Older;
+        Assert.IsNull(InboxSelectors.Group([], Now, pending).PageAnchor(1, 4));
+        Assert.IsNull(InboxSelectors.Group([Row(1)], Now, pending).PageAnchor(0, 5));
+        var list = InboxSelectors.Group(Enumerable.Range(1, 50).Select(i => Row(i)).ToArray(), Now, pending);
+        Assert.IsNull(list.PageAnchor(0, 52));
+        Assert.IsNull(list.PageAnchor(31, 41));
+        Assert.AreEqual("50", list.PageAnchor(38, 47));
+        Assert.AreEqual("50", list.PageAnchor(43, 53));
+        Assert.IsNull(list.PageAnchor(60, 68));
+    }
+
+    [TestMethod]
+    public void OnlyVisibleAndNearbyUnresolvedThreadsNeedPreviewData()
+    {
+        var rows = Enumerable.Range(1, 2000).Select(n => Row(n)).ToArray();
+        rows[12] = rows[12] with { DetailsUnavailable = true };
+        rows[13] = rows[13] with { Details = new(SubjectState.Open, "alex", false, CheckStatus.None, 0, [], null) };
+        var list = InboxSelectors.Group(rows, Now, DateGroup.Yesterday);
+        Assert.IsEmpty(list.Nearby(-1, -1));
+        Assert.IsEmpty(list.Nearby(2020, 2028));
+        Assert.HasCount(10, list.Nearby(0, 7));
+        Assert.HasCount(11, list.Nearby(1400, 1405));
+        CollectionAssert.AreEqual(new[] { 10, 11, 12, 15, 16, 17, 18 },
+            list.Nearby(12, 15).Select(t => t.Number).ToArray());
+        Assert.HasCount(2, list.Nearby(2001, 2001));
+    }
+
+    [TestMethod]
+    public void PendingHeadersStayInPlaceWhenTheirContentsArrive()
     {
         var pending = DateGroup.Today | DateGroup.Yesterday;
-        var list = InboxSelectors.Group([], Now, DateGroup.Yesterday, pending);
-        var keys = new ObservableCollection<string>(list.Rows.Select(r => r.Key));
-        CollectionAssert.AreEqual(new[] { "group-Today", "group-Yesterday" }, keys.ToArray());
-        var arrived = InboxSelectors.Group([Row(1), Row(2, 1)], Now, DateGroup.Yesterday, DateGroup.None);
-        InboxSelectors.UpdateKeys(keys, arrived.Rows, arrived.Rows.ToDictionary(r => r.Key));
-        CollectionAssert.AreEqual(new[] { "group-Today", "1", "group-Yesterday" }, keys.ToArray());
-        Assert.HasCount(1, arrived.Visible);
-        Assert.AreEqual(2, arrived.Total);
+        var empty = InboxSelectors.Group([], Now, pending);
+        CollectionAssert.AreEqual(new[] { "group-Today", "group-Yesterday" }, empty.Rows.Select(r => r.Key).ToArray());
+        var arrived = InboxSelectors.Group([Row(1), Row(2, 1)], Now, DateGroup.None);
+        CollectionAssert.AreEqual(new[] { "group-Today", "1", "group-Yesterday", "2" },
+            arrived.Rows.Select(r => r.Key).ToArray());
+        Assert.HasCount(2, arrived.Matches);
     }
 
     [TestMethod]
@@ -95,7 +131,7 @@ public sealed class SidebarTests
         var candidates = filter.DetailCandidates(rows, InboxSection.Inbox);
         var pending = ThreadGroup.AwaitingDetails(candidates, today, firstDay, TimeZoneInfo.Local);
         Assert.AreEqual(DateGroup.Today | DateGroup.Yesterday, pending);
-        var list = InboxSelectors.Group([], Now, DateGroup.Yesterday, pending);
+        var list = InboxSelectors.Group([], Now, pending);
         Assert.HasCount(2, list.Rows);
         Assert.IsTrue(list.Rows.All(r => r.Header?.IsLoading == true));
 
@@ -104,22 +140,9 @@ public sealed class SidebarTests
             today, firstDay, TimeZoneInfo.Local);
         Assert.AreEqual(DateGroup.Yesterday, pending);
         var matches = ThreadSearch.Filter(rows, InboxSection.Inbox, filter);
-        var results = InboxSelectors.Group(matches, Now, DateGroup.Yesterday, pending);
-        Assert.HasCount(1, results.Visible);
+        var results = InboxSelectors.Group(matches, Now, pending);
+        Assert.HasCount(1, results.Matches);
         Assert.IsFalse(results.Rows[0].Header!.IsLoading);
         Assert.IsTrue(results.Rows[^1].Header!.IsLoading);
-    }
-
-    [TestMethod]
-    public void RefreshReordersThreadsWithoutResettingExistingRows()
-    {
-        var keys = new ObservableCollection<string>(["group-Today", "4", "5", "6", "group-Yesterday", "3"]);
-        var changes = new List<NotifyCollectionChangedAction>();
-        keys.CollectionChanged += (_, change) => changes.Add(change.Action);
-        var next = InboxSelectors.Group([Row(3), Row(7), Row(4), Row(6)], Now, DateGroup.None, DateGroup.Yesterday);
-        InboxSelectors.UpdateKeys(keys, next.Rows, next.Rows.ToDictionary(r => r.Key));
-        CollectionAssert.AreEqual(new[] { "group-Today", "3", "7", "4", "6", "group-Yesterday" }, keys.ToArray());
-        CollectionAssert.AreEquivalent(new[] { NotifyCollectionChangedAction.Move, NotifyCollectionChangedAction.Add,
-            NotifyCollectionChangedAction.Remove }, changes);
     }
 }

@@ -9,23 +9,40 @@ internal sealed record InboxRow(ThreadGroup? Header, NotificationThread? Thread 
     public string Key => Thread?.Id ?? $"group-{Header!.Group}";
 }
 
-internal sealed record InboxList(
-    IReadOnlyList<InboxRow> Rows,
-    IReadOnlyList<NotificationThread> Visible,
-    int Total,
-    DateGroup Collapsed);
+internal sealed record InboxList(IReadOnlyList<InboxRow> Rows, IReadOnlyList<NotificationThread> Matches)
+{
+    // Only a scrolled viewport should advance automatically. Pending date
+    // headers after the last notification don't count towards the distance.
+    public string? PageAnchor(int first, int last)
+    {
+        if (first <= 0 || first > last || first >= Rows.Count || Matches.Count == 0) return null;
+        for (var i = Rows.Count - 1; i > last + 3; i--)
+            if (Rows[i].Thread != null) return null;
+        return Matches[^1].Id;
+    }
+
+    public IReadOnlyList<NotificationThread> Nearby(int first, int last)
+    {
+        var nearby = new List<NotificationThread>();
+        if (first < 0 || last < first || first >= Rows.Count) return nearby;
+        for (var i = Math.Max(0, first - 2); i < Rows.Count && i <= last + 3; i++)
+            if (Rows[i].Thread is { NeedsDetails: true } thread) nearby.Add(thread);
+        return nearby;
+    }
+}
 
 internal static class InboxSelectors
 {
     // GitHub can return recently updated threads on older pages. Narrow the
     // existing index by the date shown on each row so Yesterday and the same
     // heading in Last 30 days always agree, even during background paging.
-    public static NotificationRange IndexFor(NotificationRange current, NotificationRange selection, DateOnly today)
+    public static NotificationRange IndexFor(NotificationRange current, NotificationRange selection, DateOnly today,
+        DateOnly? indexedFrom)
     {
         if (current == selection) return current;
         var (start, end) = current.Dates(today);
         var (first, last) = selection.Dates(today);
-        return first >= start && last <= end ? current : selection;
+        return first >= start && first >= indexedFrom && last <= end ? current : selection;
     }
 
     public static IReadOnlyList<NotificationThread> WithinDates(IReadOnlyList<NotificationThread> threads,
@@ -39,33 +56,24 @@ internal static class InboxSelectors
         }).ToArray();
     }
 
-    // One flat, virtualized list keeps all headers and their rows on a single
-    // scroll surface. Collapsing a group only changes local presentation.
-    public static InboxList Group(IReadOnlyList<NotificationThread> matches, DateTimeOffset now, DateGroup collapsed,
-        DateGroup pending)
+    public static InboxList Group(IReadOnlyList<NotificationThread> matches, DateTimeOffset now, DateGroup pending)
     {
         var groups = ThreadGroup.ByDate(matches, DateOnly.FromDateTime(now.LocalDateTime),
             CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek, TimeZoneInfo.Local, pending);
-        var total = matches.Count;
-        var rows = new List<InboxRow>(total + groups.Count);
-        var visible = new List<NotificationThread>(total);
+        var rows = new List<InboxRow>(matches.Count + groups.Count);
         foreach (var group in groups)
         {
             rows.Add(new InboxRow(group));
-            if (collapsed.HasFlag(group.Group)) continue;
             foreach (var thread in group.Threads)
-            {
                 rows.Add(new InboxRow(null, thread));
-                visible.Add(thread);
-            }
         }
-        return new InboxList(rows, visible, total, collapsed);
+        return new InboxList(rows, matches);
     }
 
     public static string CountLabel(int count) => count == 1 ? "1 notification" : $"{count:N0} notifications";
 
-    // A metadata refresh has no structural cost. A section toggle only inserts
-    // or removes its children. Never clear the source or replace the headers.
+    // Publish only structural changes to the WinUI items source. A summary or
+    // timestamp update leaves the item, its selection and its container intact.
     public static void UpdateKeys(ObservableCollection<string> keys, IReadOnlyList<InboxRow> rows,
         IReadOnlyDictionary<string, InboxRow> target)
     {

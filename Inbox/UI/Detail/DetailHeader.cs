@@ -28,15 +28,13 @@ internal static class DetailHeader
 
         var reference = Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
                 GitHubLinks.Metadata(thread.Repository, thread.RepositoryUrl, $"Open {thread.Repository} on GitHub",
-                    actions.ReportError, strong: true).AutomationId("DetailRepository").Grid(0, 0),
-                GitHubLinks.Metadata($"#{thread.Number}", thread.Url, $"Open {thread.Reference} on GitHub",
-                    actions.ReportError).Margin(4, 0, 0, 0).AutomationId("DetailNumber").Grid(0, 1))
+                    strong: true).AutomationId("DetailRepository").Grid(0, 0),
+                GitHubLinks.Metadata($"#{thread.Number}", thread.Url, $"Open {thread.Reference} on GitHub").Margin(4, 0, 0, 0).AutomationId("DetailNumber").Grid(0, 1))
             .HAlign(HorizontalAlignment.Left)
             .VAlign(VerticalAlignment.Center)
             .AutomationId("DetailReference").AutomationName(thread.Reference);
 
-        var open = Button(Icon(FontIcon(Glyphs.Open, fontSize: 16)), () => ThreadActions.Open(thread, actions.ReportError))
-            .BrowserLink().SubtleButton().Size(32, 32).Padding(6)
+        var open = BrowserLink.To(Icon(FontIcon(Glyphs.Open, fontSize: 16)), thread.Url).Size(32, 32).Padding(6)
             .Ref(focusRef)
             .AutomationId("BtnOpenGitHub")
             .AutomationName("Open in browser")
@@ -58,7 +56,7 @@ internal static class DetailHeader
 
         var more = Button(Icon(FontIcon(Glyphs.More, fontSize: 16)), onClick: null)
             .SubtleButton().Size(32, 32).Padding(6)
-            .WithFlyout(MenuItems(ThreadActions.BuildMenu(thread, actions, includeMoves: false)))
+            .Set(button => button.Flyout = ThreadActions.Menu(() => thread, actions, includeMoves: false))
             .AutomationId("BtnDetailMoreActions")
             .AutomationName("More actions").ToolTip("More actions");
 
@@ -78,8 +76,8 @@ internal static class DetailHeader
     {
         var info = thread.Details?.Conversation;
         var state = StatePill(thread);
-        var author = Author(thread, info, now, actions.ReportError);
-        var checks = Checks(thread, actions.ReportError);
+        var author = Author(thread, info, now);
+        var checks = Checks(thread);
         var setSort = actions.SetSortOrder;
         var sortLabel = order == ActivitySortOrder.NewestFirst ? "Newest first" : "Oldest first";
         var sort = DropDownButton(sortLabel, MenuItems(
@@ -97,7 +95,7 @@ internal static class DetailHeader
         if (layout.Compact)
         {
             lines.Add(opening);
-            if (hasBranches) lines.Add(Branches(thread, info!, actions.ReportError, layout));
+            if (hasBranches) lines.Add(Branches(thread, info!, layout));
             lines.Add(Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
                 checks.Grid(0, 0), sort.Grid(0, 1)));
         }
@@ -105,7 +103,7 @@ internal static class DetailHeader
         {
             lines.Add(Grid(columns: [GridSize.Star(1), GridSize.Auto, GridSize.Auto], rows: [GridSize.Auto],
                 opening.Grid(0, 0), checks.Grid(0, 1), sort.Margin(12, 0, 0, 0).Grid(0, 2)));
-            if (hasBranches) lines.Add(Branches(thread, info!, actions.ReportError, layout));
+            if (hasBranches) lines.Add(Branches(thread, info!, layout));
         }
         return VStack(8, lines.ToArray());
     }
@@ -145,24 +143,23 @@ internal static class DetailHeader
             .AutomationId("DetailState").AutomationName(thread.StateLabel + locked).ToolTip(thread.StateLabel + locked);
     }
 
-    private static Element Author(NotificationThread thread, ConversationInfo? info, DateTimeOffset now,
-        Action<string?> onError)
+    private static Element Author(NotificationThread thread, ConversationInfo? info, DateTimeOffset now)
     {
         if (thread.Details is not { Author: { Length: > 0 } name, CreatedAt: { } created }) return Empty();
         var date = RelativeTime.FormatFullDateTime(created);
         var text = FlexRow(
-            GitHubLinks.Metadata(name, info?.AuthorUrl, $"Open {name} on GitHub", onError, strong: true)
+            GitHubLinks.Metadata(name, info?.AuthorUrl, $"Open {name} on GitHub", strong: true)
                 .AutomationId("DetailAuthor"),
             GitHubLinks.Caption($"opened {RelativeTime.FormatAge(created, now)}")
                 .TextWrapping(TextWrapping.Wrap).ToolTip(date).AutomationId("DetailOpened"))
             with { Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Baseline, ColumnGap = 4 };
         return Grid(columns: [GridSize.Auto, GridSize.Star(1)], rows: [GridSize.Auto],
-            GitHubLinks.Avatar(name, info?.AvatarUrl, 24, info?.AuthorUrl, onError)
+            GitHubLinks.Avatar(name, info?.AvatarUrl, 24, info?.AuthorUrl)
                 .VAlign(VerticalAlignment.Center).Margin(0, 0, 8, 0).Grid(0, 0),
             text.VAlign(VerticalAlignment.Center).Grid(0, 1)).Margin(12, 0, 8, 0);
     }
 
-    private static Element Checks(NotificationThread thread, Action<string?> onError)
+    private static Element Checks(NotificationThread thread)
     {
         var checks = thread.Details?.Checks;
         var label = checks switch
@@ -180,28 +177,26 @@ internal static class DetailHeader
             (checks == CheckStatus.Pending ? Empty() : Octicons.Check(checks == CheckStatus.Failed))
                 .VAlign(VerticalAlignment.Center),
             Body(label).VAlign(VerticalAlignment.Center));
-        return Button(content, () => ThreadActions.Open(thread.ChecksUrl, onError))
-            .BrowserLink().SubtleButton().Padding(8, 4).MinHeight(32)
+        return BrowserLink.To(content, thread.ChecksUrl).Padding(8, 4).MinHeight(32)
             .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
             .AutomationId("DetailChecks").AutomationName($"{label}. Open checks on GitHub")
             .ToolTip(thread.ChecksUrl.AbsoluteUri);
     }
 
-    private static Element Branches(NotificationThread thread, ConversationInfo info, Action<string?> onError,
-        DetailLayout layout)
+    private static Element Branches(NotificationThread thread, ConversationInfo info, DetailLayout layout)
     {
         var branches = Grid(columns: [GridSize.Auto, GridSize.Auto, GridSize.Star(1)], rows: [GridSize.Auto],
-            Branch(info.Base!, "Base", onError).MaxWidth(layout.BaseBranchWidth).Grid(0, 0),
+            Branch(info.Base!, "Base").MaxWidth(layout.BaseBranchWidth).Grid(0, 0),
             Body("←").VAlign(VerticalAlignment.Center)
                 .Margin(8, 0).AccessibilityHidden().Grid(0, 1),
-            Branch(info.Head!, "Head", onError).Grid(0, 2));
+            Branch(info.Head!, "Head").Grid(0, 2));
         if (info.Additions is not { } added || info.Deletions is not { } deleted) return branches;
-        var changes = Changes(thread, added, deleted, layout.Compact, onError);
+        var changes = Changes(thread, added, deleted, layout.Compact);
         return Grid(columns: [GridSize.Star(1), GridSize.Auto], rows: [GridSize.Auto],
             branches.Grid(0, 0), changes.Margin(10, 0, 0, 0).Grid(0, 1));
     }
 
-    private static Element Branch(BranchReference branch, string role, Action<string?> onError)
+    private static Element Branch(BranchReference branch, string role)
     {
         var text = Body(branch.Label).FontFamily(InboxTheme.Monospace)
             .TextWrapping(TextWrapping.NoWrap).TextTrimming(TextTrimming.CharacterEllipsis)
@@ -210,14 +205,14 @@ internal static class DetailHeader
         Element name = branch.Url == null
             ? Border(text).CornerRadius(InboxTheme.ControlCornerRadius).Padding(8, 4).Background(Theme.SubtleFill)
                 .AutomationName(accessible)
-            : Button(text, () => ThreadActions.Open(branch.Url, onError)).BrowserLink().MinHeight(32).Padding(8, 4)
-                .AutomationName(accessible).UnderlineOnHover();
+            : BrowserLink.To(text.UnderlineOnHover(), branch.Url).Background(Theme.SubtleFill).MinHeight(32).Padding(8, 4)
+                .AutomationName(accessible);
         return name.HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center)
             .AutomationId($"Detail{role}Branch")
             .ToolTip(branch.Url == null ? branch.Label : $"{branch.Label}\n{branch.Url.AbsoluteUri}");
     }
 
-    private static Element Changes(NotificationThread thread, int added, int deleted, bool compact, Action<string?> onError)
+    private static Element Changes(NotificationThread thread, int added, int deleted, bool compact)
     {
         var bars = new List<Element>();
         var total = (double)added + deleted;
@@ -236,7 +231,7 @@ internal static class DetailHeader
             Body($"+{added:N0}").SemiBold().Foreground(InboxTheme.Open),
             Body($"−{deleted:N0}").SemiBold().Foreground(InboxTheme.Closed),
             HStack(2, bars.ToArray()).VAlign(VerticalAlignment.Center));
-        return Button(diff, () => ThreadActions.Open(thread.FilesUrl, onError)).BrowserLink().SubtleButton().MinHeight(32)
+        return BrowserLink.To(diff, thread.FilesUrl).MinHeight(32)
             .Padding(8, 4).AutomationId("DetailChanges")
             .AutomationName($"{added:N0} additions, {deleted:N0} deletions. View changed files")
             .ToolTip("View changed files on GitHub");

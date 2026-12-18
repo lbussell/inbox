@@ -36,9 +36,11 @@ internal sealed partial class InboxShell : InboxComponent
         var (sortOrder, setSortOrder) = UseSetting(settings, "InboxSortOrder", ActivitySortOrder.NewestFirst);
         var (ui, update) = UseReducer(new InboxUiState());
         var (filters, setFilters) = UseState(ThreadFilters.Empty);
+        var (repositoryPickerOpen, setRepositoryPickerOpen) = UseState(false);
         var (error, reportError) = UseState<string?>(null);
         var today = DateOnly.FromDateTime(now.LocalDateTime);
-        var (snapshot, refresh, lifetime) = UseInboxData(service, ui.Range, today);
+        var (snapshot, refresh, lifetime) = UseInboxData(service, ui.Section, ui.Range, today);
+        var progress = snapshot.Progress(ui.Section);
         var batch = UseRef<CancellationTokenSource?>(null);
 
         var searchRef = this.UseElementRef<AutoSuggestBox>();
@@ -48,42 +50,44 @@ internal sealed partial class InboxShell : InboxComponent
         windowRef.Current = currentWindow;
         var matches = UseMemo(() => ThreadSearch.Filter(snapshot.Threads, ui.Section, filters),
             snapshot.Threads, ui.Section, filters);
+        var fullIndex = filters.IsActive || repositoryPickerOpen || ui.Section == InboxSection.Read;
+        UseFullIndex(service, snapshot, ui.Section, fullIndex, lifetime);
         var firstDay = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
         var pending = UseFilterDetails(service, snapshot, ui.Section, filters, lifetime, ui.Range, today, firstDay);
         var checking = pending != DateGroup.None;
-        if (!snapshot.CoversRange && snapshot.RefreshError == null)
-            pending |= ThreadGroup.Pending(ui.Range, today, firstDay, snapshot.IndexedFrom);
-        var list = UseMemo(() => InboxSelectors.Group(matches, now, ui.Collapsed, pending),
-            matches, now.Date, ui.Collapsed, pending);
-        var visible = list.Visible;
-        // Collapsing a date is a list operation. Do not swap out an open
-        // conversation or scroll to a different one just to force a selection.
-        var selected = matches.FirstOrDefault(t => t.Id == ui.SelectedThreadId) ?? visible.FirstOrDefault();
+        if (!progress.CoversRange && snapshot.RefreshError == null)
+            pending |= ThreadGroup.Pending(ui.Range, today, firstDay, progress.IndexedFrom);
+        var list = UseMemo(() => InboxSelectors.Group(matches, now, pending), matches, now.Date, pending);
+        var selected = matches.FirstOrDefault(t => t.Id == ui.SelectedThreadId) ?? matches.FirstOrDefault();
         var canGoBack = !wide && ui.NarrowShowDetail && selected != null;
         var backRef = UseRef(false);
         backRef.Current = canGoBack;
 
-        async Task LoadDetails(IReadOnlyList<NotificationThread> rows)
+        async Task LoadDetails(IReadOnlyList<NotificationThread> rows, CancellationToken view)
         {
-            try { await service.EnsureDetailsAsync(rows, lifetime); }
-            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(lifetime, view);
+            try { await service.EnsureDetailsAsync(rows, request.Token); }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { }
             catch (Exception e) { reportError(e.Message); }
         }
 
-        // Complete the bounded title index after the newest group. Date headers
-        // and repository choices must not depend on the user's scroll position.
+        var loadEarlier = UseStableCallback(async () =>
+        {
+            if (fullIndex || !progress.HasEarlier || snapshot.IsRefreshing || snapshot.RefreshError != null) return;
+            try { await service.LoadEarlierAsync(ui.Section, false, lifetime); }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception e) { reportError(e.Message); }
+        });
+
+        // An empty Today just after midnight shouldn't leave a blank inbox.
+        // Skip completed, empty calendar groups only. Never chase another
+        // page of a busy group without a scroll or an explicit user action.
+        var emptyGroup = matches.Count == 0 && progress.HasLoadedAllPages && progress.HasEarlier &&
+            !snapshot.IsRefreshing && snapshot.RefreshError == null && !fullIndex;
         UseEffect(() =>
         {
-            if (snapshot.HasEarlier && !snapshot.IsRefreshing && snapshot.RefreshError == null)
-                _ = LoadEarlier();
-
-            async Task LoadEarlier()
-            {
-                try { await service.LoadEarlierAsync(true, lifetime); }
-                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
-                catch (Exception e) { reportError(e.Message); }
-            }
-        }, snapshot.HasEarlier, snapshot.IsRefreshing, snapshot.RefreshError != null, lifetime);
+            if (emptyGroup) loadEarlier();
+        }, emptyGroup, progress, ui.Section, lifetime);
 
         // Keep the current conversation in view when a new notification sorts above it.
         UseEffect(() =>
@@ -105,12 +109,7 @@ internal sealed partial class InboxShell : InboxComponent
             else
                 focusSearch();
         });
-        var changeFilters = UseStableCallback<ThreadFilters>(next =>
-        {
-            setFilters(next);
-            update(s => s with { Collapsed = DateGroup.None });
-        });
-        var onSearch = UseStableCallback<string>(q => changeFilters(filters with { Query = q }));
+        var onSearch = UseStableCallback<string>(q => setFilters(filters with { Query = q }));
         var select = UseStableCallback<string>(id =>
         {
             update(s => s with { SelectedThreadId = id, NarrowShowDetail = !wide, NarrowSearchOpen = false });
@@ -124,7 +123,7 @@ internal sealed partial class InboxShell : InboxComponent
 
         var move = UseStableCallback<NotificationThread, InboxSection>(async (thread, destination) =>
         {
-            var next = InboxSelectors.AfterRemoval(visible, thread.Id);
+            var next = InboxSelectors.AfterRemoval(matches, thread.Id);
             try
             {
                 var moved = await service.MoveAsync(new[] { thread }, destination, lifetime);
@@ -148,14 +147,14 @@ internal sealed partial class InboxShell : InboxComponent
         var moveAll = UseStableCallback(async () =>
         {
             if (ui.Section != InboxSection.Read || batch.Current != null ||
-                !snapshot.CoversRange || snapshot.IsRefreshing || checking || snapshot.RefreshError != null ||
-                snapshot.PendingMoves > 0 || visible.Count == 0) return;
+                !progress.CoversRange || snapshot.IsRefreshing || checking || snapshot.RefreshError != null ||
+                snapshot.PendingMoves > 0 || matches.Count == 0) return;
 
             using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
             batch.Current = cancellation;
             try
             {
-                var moved = await service.MoveAsync(visible, InboxSection.Done, cancellation.Token);
+                var moved = await service.MoveAsync(matches, InboxSection.Done, cancellation.Token);
                 announce.Announce(moved == 1 ? "Moved one notification to Done." : $"Moved {moved:N0} notifications to Done.");
             }
             catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
@@ -166,14 +165,15 @@ internal sealed partial class InboxShell : InboxComponent
             SelectThread: select,
             SetSection: section => update(s => s with
             {
-                Section = section, NarrowShowDetail = false, Collapsed = DateGroup.None,
+                Section = section, NarrowShowDetail = false,
             }),
-            SetFilters: changeFilters,
+            SetFilters: setFilters,
             SetRange: range => update(s => s with
             {
-                Range = range, Collapsed = DateGroup.None, SelectedThreadId = null, NarrowShowDetail = false,
+                Range = range, SelectedThreadId = null, NarrowShowDetail = false,
             }),
-            ToggleGroup: group => update(s => s with { Collapsed = s.Collapsed ^ group }),
+            SetRepositoryPickerOpen: setRepositoryPickerOpen,
+            LoadEarlier: loadEarlier,
             LoadDetails: LoadDetails,
             Move: move,
             MoveAllToDone: moveAll,

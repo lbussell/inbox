@@ -14,7 +14,7 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.List;
 
-internal sealed record ThreadRowProps(NotificationThread Thread, DateTimeOffset Now, double TextScale,
+internal sealed record ThreadRowProps(NotificationThread Thread, DateTimeOffset Now,
     InboxActions Actions, string Summary);
 
 internal sealed class ThreadRow : Component<ThreadRowProps>
@@ -28,11 +28,10 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
         @"<!--.*?(?:-->|$)|</?(?:a|b|br|code|details|div|em|h[1-6]|i|img|li|ol|p|pre|samp|span|strong|summary|table|tbody|td|th|tr|ul)\b[^>]*>",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
 
-    public static Element Build(NotificationThread thread, DateTimeOffset now, double textScale, InboxActions actions)
+    public static Element Build(NotificationThread thread, DateTimeOffset now, InboxActions actions)
     {
         var summary = Preview(thread);
-        return Border(Component<ThreadRow, ThreadRowProps>(new ThreadRowProps(thread, now, textScale, actions, summary)))
-            .WithContextFlyout(MenuItems(ThreadActions.BuildMenu(thread, actions)))
+        return Border(Component<ThreadRow, ThreadRowProps>(new ThreadRowProps(thread, now, actions, summary)))
             .AutomationId($"Thread_{thread.Id}")
             .AutomationName(AccessibleName(thread, now, summary))
             .WithKey(thread.Id);
@@ -54,20 +53,19 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
         var unread = thread.Section == InboxSection.Inbox;
 
         var time = InboxTheme.SecondaryBody(RelativeTime.FormatShort(thread.LastActivityAt, Props.Now))
+            .Padding(0, 2, 6, 2)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Center)
             .ToolTip(RelativeTime.FormatFullDateTime(thread.LastActivityAt));
 
+        const double actionHeight = 24;
         var read = Button(HStack(6,
                     Icon(FontIcon(Glyphs.Check, fontSize: 16)).VAlign(VerticalAlignment.Center),
                     Body("Mark as read").VAlign(VerticalAlignment.Center)),
                 () => Props.Actions.Move(thread, InboxSection.Read))
             .SubtleButton()
-            .MinHeight(26)
-            // The 1 DIP border plus 5 DIP padding cancel the right overhang.
-            // Keep the label flush with timestamps and the button inset by 6.
-            .Padding(5, 2)
-            .Margin(0, -2, -6, -2)
+            .MinHeight(actionHeight)
+            .Padding(5, 1)
             .HAlign(HorizontalAlignment.Right)
             .VAlign(VerticalAlignment.Top)
             .IsTabStop(false)
@@ -90,7 +88,7 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             rows: [GridSize.Auto],
             (thread.IsNewThread ? InboxTheme.NewLabel().Margin(0, 0, 8, 0) : Empty()).Grid(0, 0),
             reference.Margin(0, 0, 8, 0).Grid(0, 1),
-            Border(hovered && unread ? read : time).MinHeight(20 * Props.TextScale + 2).Grid(0, 2));
+            Border(hovered && unread ? read : time).MinHeight(actionHeight).Grid(0, 2));
 
         var title = Body(thread.Title)
             .TextWrapping(TextWrapping.Wrap)
@@ -113,27 +111,22 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
             .MaxLines(2)
             .WithTrimmedToolTip();
 
-        // Align the visible artwork with the top of Segoe's capitals.
-        // The metadata line has 1 DIP of leading plus 6 at body size.
-        // PR artwork starts one unit inside the 16-unit SVG viewBox.
+        // Keep the icon on the first line. Let WinUI measure the line at the
+        // current text scale independently of the title and preview below it.
         const double iconSize = 16;
-        var capTop = 1 + 6 * Props.TextScale;
-        var artInset = thread.Kind == ThreadKind.PullRequest ? 1 : 0;
         var content = Grid(
             columns: [GridSize.Px(iconSize + 8), GridSize.Star(1)],
-            rows: [GridSize.Auto],
+            rows: [GridSize.Auto, GridSize.Auto],
             Octicons.Subject(thread, iconSize)
-                .Margin(0, capTop - artInset, 0, 0)
                 .HAlign(HorizontalAlignment.Left)
-                .VAlign(VerticalAlignment.Top)
+                .VAlign(VerticalAlignment.Bottom)
                 .Grid(0, 0),
-            VStack(0, metadata, title, summary).Grid(0, 1));
+            metadata.Grid(0, 1),
+            VStack(0, title, summary).Margin(0, 0, 6, 0).Grid(1, 1));
 
         return Border(content)
             .Background(Theme.Ref("SubtleFillColorTransparentBrush"))
-            // WinUI's ListViewItem contributes 12 on the left and 8 on
-            // the right inside the selection backplate.
-            .Padding(0, 10, 4, 10)
+            .Padding(12, 6, 6, 8)
             .HAlign(HorizontalAlignment.Stretch)
             .OnPointerEntered((_, _) => setHovered(true))
             .OnPointerExited((_, _) => setHovered(false))

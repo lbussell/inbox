@@ -1,10 +1,9 @@
 using System.Globalization;
 using Inbox.Models;
 using Inbox.State;
-using Microsoft.UI.Reactor.Core;
+using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.System;
-using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Shared;
 
@@ -36,40 +35,48 @@ internal static class ThreadActions
         onError("Couldn’t open the browser. Copy the link and open it manually.");
     }
 
-    public static MenuFlyoutItemBase[] BuildMenu(NotificationThread thread, InboxActions actions,
-        bool includeMoves = true)
+    public static MenuFlyoutItem Command(string label, Action action, string? glyph = null)
     {
-        var items = new List<MenuFlyoutItemBase>
-        {
-            MenuItem("Open in browser", () => Open(thread, actions.ReportError)) with
-            {
-                IconElement = FontIcon(Glyphs.Open, fontSize: 16),
-            },
-            MenuItem(thread.Kind == ThreadKind.Issue ? "Copy issue number" : "Copy PR number",
-                () => CopyText(thread.Number.ToString(CultureInfo.InvariantCulture), actions.ReportError)) with
-            {
-                IconElement = FontIcon(Glyphs.Copy, fontSize: 16),
-            },
-            MenuItem("Copy link", () => CopyText(thread.Url.AbsoluteUri, actions.ReportError)) with
-            {
-                IconElement = FontIcon(Glyphs.Link, fontSize: 16),
-            },
-            MenuItem("Copy title", () => CopyText(thread.Title, actions.ReportError)),
-        };
+        var item = new MenuFlyoutItem { Text = label };
+        if (glyph != null) item.Icon = new FontIcon { Glyph = glyph, FontSize = 16 };
+        item.Click += (_, _) => action();
+        return item;
+    }
 
-        if (includeMoves && thread.Section != InboxSection.Done)
+    public static MenuFlyout Menu(Func<NotificationThread?> current, InboxActions actions, bool includeMoves = true)
+    {
+        var menu = new MenuFlyout();
+        menu.Opening += (_, _) =>
         {
-            items.Add(MenuSeparator());
+            var items = menu.Items;
+            items.Clear();
+            if (current() is not { } thread) return;
+            var error = actions.ReportError;
+            items.Add(Command("Open in browser", () => Open(thread, error), Glyphs.Open));
+            items.Add(Command(thread.Kind == ThreadKind.Issue ? "Copy issue number" : "Copy PR number",
+                () => CopyText(thread.Number.ToString(CultureInfo.InvariantCulture), error), Glyphs.Copy));
+            items.Add(Command("Copy link", () => CopyText(thread.Url.AbsoluteUri, error), Glyphs.Link));
+            items.Add(Command("Copy title", () => CopyText(thread.Title, error)));
+            if (!includeMoves || thread.Section == InboxSection.Done) return;
+
+            items.Add(new MenuFlyoutSeparator());
             if (thread.Section == InboxSection.Inbox)
-                items.Add(MenuItem("Mark as read", () => actions.Move(thread, InboxSection.Read)) with
-                {
-                    IconElement = FontIcon(Glyphs.Check, fontSize: 16),
-                });
-            items.Add(MenuItem("Mark as done", () => actions.Move(thread, InboxSection.Done)) with
-            {
-                IconElement = FontIcon(Glyphs.Done, fontSize: 16),
-            });
+                items.Add(Command("Mark as read", () => actions.Move(thread, InboxSection.Read), Glyphs.Check));
+            items.Add(Command("Mark as done", () => actions.Move(thread, InboxSection.Done), Glyphs.Done));
+        };
+        return menu;
+    }
+
+    public static MenuFlyout ActivityMenu(ActivityEvent activity, Action<string?> onError)
+    {
+        var menu = new MenuFlyout();
+        if (activity.Url is { } url)
+        {
+            menu.Items.Add(Command("Open on GitHub", () => Open(url, onError), Glyphs.Open));
+            menu.Items.Add(Command("Copy link", () => CopyText(url.AbsoluteUri, onError), Glyphs.Link));
         }
-        return items.ToArray();
+        menu.Items.Add(Command("Copy message", () =>
+            CopyText($"{activity.Actor} {activity.Headline}\n{activity.Body}", onError), Glyphs.Copy));
+        return menu;
     }
 }

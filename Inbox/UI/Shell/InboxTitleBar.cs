@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
 using Windows.System;
 using static Microsoft.UI.Reactor.Factories;
 
@@ -29,45 +28,6 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
     public override Element Render()
     {
         var p = Props;
-        var currentWindow = UseWindow();
-
-        void AlignRightInset(Microsoft.UI.Xaml.Controls.TitleBar tb)
-        {
-            if (VisualTreeHelper.GetChildrenCount(tb) == 0 ||
-                VisualTreeHelper.GetChild(tb, 0) is not Grid layoutRoot)
-            {
-                return;
-            }
-
-            // WinUI TitleBar's UpdatePadding writes unscaled physical RightInset into RightPaddingColumn
-            // at >100% DPI (tracked upstream in WinUI TitleBarTests). Look up by template part name and
-            // scale by RasterizationScale, and keep the adjacent min-drag column compact (8 DIP).
-            if (layoutRoot.FindName("RightPaddingColumn") is ColumnDefinition rightPadCol)
-            {
-                var rightPadIdx = layoutRoot.ColumnDefinitions.IndexOf(rightPadCol);
-                if (rightPadIdx > 0)
-                {
-                    var minDragCol = layoutRoot.ColumnDefinitions[rightPadIdx - 1];
-                    if (!minDragCol.Width.IsAbsolute || Math.Abs(minDragCol.Width.Value - 8.0) > 0.5)
-                    {
-                        minDragCol.Width = new GridLength(8.0);
-                    }
-                }
-
-                var win = currentWindow ?? ReactorApp.PrimaryWindow;
-                var rightInsetPx = win?.AppWindow?.TitleBar?.RightInset ?? 0;
-                var scale = tb.XamlRoot?.RasterizationScale ?? 1.0;
-                if (rightInsetPx > 0 && scale > 0)
-                {
-                    var captionDip = rightInsetPx / scale;
-                    if (!rightPadCol.Width.IsAbsolute || Math.Abs(rightPadCol.Width.Value - captionDip) > 0.5)
-                    {
-                        rightPadCol.Width = new GridLength(captionDip);
-                    }
-                }
-            }
-        }
-
         var searchBox = BuildSearchBox(p);
 
         var narrowSearchButton = Button(
@@ -97,21 +57,7 @@ internal sealed class InboxTitleBar : Component<InboxTitleBarProps>
             RightHeader = narrowSearchButton.VAlign(VerticalAlignment.Center),
         })
             .Tall()
-            .PreferredTheme(p.PreferredTheme)
-            .OnMount(el =>
-            {
-                if (el is Microsoft.UI.Xaml.Controls.TitleBar tb)
-                {
-                    AlignRightInset(tb);
-                }
-            })
-            .OnSizeChanged((sender, _) =>
-            {
-                if (sender is Microsoft.UI.Xaml.Controls.TitleBar tb)
-                {
-                    AlignRightInset(tb);
-                }
-            });
+            .PreferredTheme(p.PreferredTheme);
 
         Element narrowSearchStrip = !p.IsWideLayout && p.NarrowSearchOpen
             ? Border(searchBox.HAlign(HorizontalAlignment.Stretch))

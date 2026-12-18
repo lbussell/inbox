@@ -25,7 +25,8 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     private readonly Dictionary<(string Id, DateTimeOffset Updated), TaskCompletionSource> _inFlight = [];
     private NotificationRange _range;
     private NotificationBounds _bounds;
-    private DateTimeOffset? _loadedStart;
+    private Cursor? _active;
+    private Cursor? _done;
     private long _refreshId;
     private DateTimeOffset? _lastRefresh;
     private volatile InboxSnapshot _snapshot = InboxSnapshot.Empty;
@@ -44,30 +45,84 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     public event Action? Changed;
 
     public Task RefreshAsync(bool incremental, CancellationToken cancellationToken, NotificationRange range = default) =>
-        SyncAsync(incremental ? SyncMode.Poll : SyncMode.Refresh, range, cancellationToken);
+        SyncAsync(incremental ? SyncMode.Poll : SyncMode.Refresh, range, InboxSection.Inbox, cancellationToken);
 
-    public Task LoadEarlierAsync(bool allRemaining, CancellationToken cancellationToken) =>
-        SyncAsync(allRemaining ? SyncMode.AllEarlier : SyncMode.NextGroup, null, cancellationToken);
+    public Task LoadEarlierAsync(InboxSection section, bool allRemaining, CancellationToken cancellationToken) =>
+        SyncAsync(allRemaining ? SyncMode.AllEarlier : SyncMode.NextPage, null, section, cancellationToken);
 
-    private enum SyncMode { Refresh, Poll, NextGroup, AllEarlier }
+    private enum SyncMode { Refresh, Poll, NextPage, AllEarlier }
 
-    private async Task SyncAsync(SyncMode mode, NotificationRange? requested, CancellationToken cancellationToken)
+    // GitHub pages active (Inbox and Read) and Done independently. Each
+    // cursor tracks the oldest interval requested from its own feed.
+    private sealed record Cursor(NotificationBounds Bounds, int? NextPage, int Removed = 0)
+    {
+        // Moving to Done removes a row from GitHub's page-numbered active
+        // feed. Revisit the affected boundary or the next item can be skipped.
+        public int? ResumePage => NextPage is { } page
+            ? Math.Max(1, page - (Removed + GitHubApi.PageSize - 1) / GitHubApi.PageSize) : null;
+
+        public FeedProgress Progress(NotificationBounds range, TimeZoneInfo zone)
+        {
+            var start = NextPage == null ? Bounds.Start : Bounds.End;
+            return new FeedProgress(NextPage == null, start > range.Start,
+                start == range.End ? null : DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(start, zone).DateTime));
+        }
+    }
+
+    private readonly record struct PageRequest(bool Done, NotificationBounds Bounds, int Page = 1);
+
+    // Called under _gate, after confirming the account. Startup and polling
+    // synchronize both feeds. Scrolling and filtering only need one.
+    private Queue<PageRequest> PlanRequests(SyncMode mode, InboxSection section)
+    {
+        var firstDay = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
+        if (_active == null || _done == null)
+        {
+            var newest = _bounds.LatestGroup(_clock, firstDay);
+            return new([new(false, newest), new(true, newest)]);
+        }
+        if (mode is SyncMode.NextPage or SyncMode.AllEarlier)
+        {
+            var done = section == InboxSection.Done;
+            var cursor = done ? _done : _active;
+            if (cursor.ResumePage is { } next) return new([new(done, cursor.Bounds, next)]);
+
+            var earlier = _bounds with { End = cursor.Bounds.Start };
+            if (mode == SyncMode.NextPage) earlier = earlier.LatestGroup(_clock, firstDay);
+            return new([new(done, earlier)]);
+        }
+        if (mode == SyncMode.Poll && _lastRefresh is { } last)
+        {
+            if (last >= _bounds.End) return new();
+            var overlap = last.AddMinutes(-1);
+            var delta = overlap > _bounds.Start ? _bounds with { Start = overlap } : _bounds;
+            return new([new(false, delta), new(true, delta)]);
+        }
+
+        return new([
+            new(false, _bounds with { Start = _active.Bounds.Start }),
+            new(true, _bounds with { Start = _done.Bounds.Start }),
+        ]);
+    }
+
+    private async Task SyncAsync(SyncMode mode, NotificationRange? requested, InboxSection section,
+        CancellationToken cancellationToken)
     {
         var incremental = mode == SyncMode.Poll;
-        var older = mode is SyncMode.NextGroup or SyncMode.AllEarlier;
-        NotificationBounds bounds;
+        var older = mode is SyncMode.NextPage or SyncMode.AllEarlier;
+        NotificationBounds rangeBounds;
         long refresh;
         lock (_gate)
         {
-            if (older && !_snapshot.HasEarlier) return;
+            if (older && !_snapshot.Progress(section).HasEarlier) return;
             var range = requested ?? _range;
-            bounds = range.Resolve(_clock);
-            var switching = _range != range || _bounds != bounds;
+            rangeBounds = range.Resolve(_clock);
+            var switching = _range != range || _bounds != rangeBounds;
             if (!switching && (_snapshot.IsRefreshing || (mode == SyncMode.Refresh && _snapshot.PendingMoves > 0))) return;
             if (switching)
             {
                 _range = range;
-                _bounds = bounds;
+                _bounds = rangeBounds;
                 ResetAccount(null);
             }
             refresh = ++_refreshId;
@@ -84,85 +139,95 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
             authenticated = true;
             var started = _clock.GetUtcNow();
             GitHubApi api;
-            bool reconcile;
+            bool initial;
+            Cursor? activeAtRequest;
+            Queue<PageRequest> requests;
+            var progress = new Dictionary<bool, Cursor>();
             lock (_gate)
             {
                 if (refresh != _refreshId) return;
                 if (_api?.UsesToken(token) != true)
                     ResetAccount(new GitHubApi(token, _http));
                 api = _api!;
-                var firstDay = CultureInfo.CurrentCulture.DateTimeFormat.FirstDayOfWeek;
-                if (_loadedStart == null)
-                {
-                    older = false;
-                    bounds = bounds.LatestGroup(_clock, firstDay);
-                }
-                else if (older)
-                {
-                    bounds = bounds with { End = _loadedStart.Value };
-                    if (mode == SyncMode.NextGroup) bounds = bounds.LatestGroup(_clock, firstDay);
-                }
-                else
-                {
-                    bounds = bounds with { Start = _loadedStart.Value };
-                }
-                reconcile = !incremental || _lastRefresh == null;
-                if (!reconcile && _lastRefresh is { } last)
-                {
-                    // Keep checking the CLI identity, but don't repeatedly
-                    // download a historical range that has already been loaded.
-                    if (last >= bounds.End) return;
-                    var overlap = last.AddMinutes(-1);
-                    if (overlap > bounds.Start) bounds = bounds with { Start = overlap };
-                }
+                activeAtRequest = _active;
+                initial = _active == null || _done == null;
+                if (initial) older = false;
+                requests = PlanRequests(mode, section);
+                if (requests.Count == 0) return;
             }
             Changed?.Invoke();
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var pollInterval = TimeSpan.FromMinutes(1);
-            // Only index titles in the requested interval. Keep interleaving
-            // the two feeds so Done is accessible while the main list fills.
-            var feeds = new Queue<(bool Done, int Page)>([(false, 1), (true, 1)]);
-            while (feeds.TryDequeue(out var feed))
+            var pollInterval = older ? _snapshot.PollInterval : TimeSpan.FromMinutes(1);
+            while (requests.TryDequeue(out var request))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var page = await api.GetPageAsync(feed.Done, feed.Page, bounds, cancellationToken).ConfigureAwait(false);
+                var (done, bounds, number) = request;
+                var page = await api.GetPageAsync(done, number, bounds, cancellationToken).ConfigureAwait(false);
                 cancellationToken.ThrowIfCancellationRequested();
                 if (refresh != Volatile.Read(ref _refreshId)) return;
                 if (page.PollInterval > pollInterval) pollInterval = page.PollInterval;
-                if (page.HasNextPage) feeds.Enqueue((feed.Done, feed.Page + 1));
-
-                var pending = MergePage(api, page.Threads, seen, retryUnavailable: mode == SyncMode.Refresh,
-                    warmFirstRows: reconcile && !older && !feed.Done && feed.Page == 1);
+                var pending = MergePage(api, page.Threads, seen, backfill: older, retryUnavailable: mode == SyncMode.Refresh,
+                    warmFirstRows: (initial || mode == SyncMode.Refresh) && !done && number == 1);
                 if (pending.Count > 0)
                     lookups.Add(ResolveDetailsAsync(api, pending, cancellationToken, priority: incremental));
+
+                var cursor = new Cursor(bounds, page.HasNextPage ? number + 1 : null);
+                progress[done] = cursor;
+                if (older)
+                {
+                    // A search can be cleared between any two responses.
+                    // Resume after the last successfully merged page.
+                    lock (_gate)
+                    {
+                        if (refresh != _refreshId) return;
+                        // A concurrent Done may have changed the offset while
+                        // GitHub was serving this page. Keep the revised cursor.
+                        if (!done && activeAtRequest != _active && _active?.ResumePage is { } resume)
+                        {
+                            activeAtRequest = _active;
+                            if (mode == SyncMode.AllEarlier) requests.Enqueue(new(false, bounds, resume));
+                            continue;
+                        }
+                        RecordProgress(done, cursor);
+                        activeAtRequest = _active;
+                    }
+                }
+                // First paint costs one page per feed. A scroll only advances
+                // the feed in view by one page, even on a very busy day.
+                if (initial || mode == SyncMode.NextPage) continue;
+                if (cursor.NextPage is { } next)
+                    requests.Enqueue(new(done, bounds, next));
+                else if (mode == SyncMode.AllEarlier && bounds.Start > rangeBounds.Start)
+                    requests.Enqueue(new(done, rangeBounds with { End = bounds.Start }));
             }
 
             lock (_gate)
             {
                 if (refresh != _refreshId) return;
-                if (reconcile)
+                if (initial || mode == SyncMode.Refresh)
                 {
-                    foreach (var key in _items.Keys.Where(k => bounds.Contains(_items[k].LastActivityAt) &&
-                        !seen.Contains(k) && !_changedDuringRefresh.Contains(k)).ToArray())
-                        _items.Remove(key);
-                    _loadedStart = bounds.Start;
-                    PublishItems();
+                    // Only a full scan starting at page one proves removal.
+                    if (!initial)
+                    {
+                        foreach (var (key, thread) in _items.ToArray())
+                        {
+                            var bounds = progress[thread.Section == InboxSection.Done].Bounds;
+                            if (bounds.Contains(thread.LastActivityAt) && !seen.Contains(key) && !_changedDuringRefresh.Contains(key))
+                                _items.Remove(key);
+                        }
+                        PublishItems();
+                    }
+                    foreach (var (done, cursor) in progress) RecordProgress(done, cursor);
                 }
                 if (!older) _lastRefresh = started;
                 // An explicit refresh can pick up edits that did not generate a notification.
-                if (mode == SyncMode.Refresh && _snapshot.HasLoadedAllPages)
+                if (mode == SyncMode.Refresh && !initial)
                 {
                     ResetConversations();
                     _snapshot = _snapshot with { ConversationRevision = _snapshot.ConversationRevision + 1 };
                 }
-                _snapshot = _snapshot with
-                {
-                    HasLoadedAllPages = true,
-                    HasEarlier = _loadedStart > _bounds.Start,
-                    IndexedFrom = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(_loadedStart!.Value, _clock.LocalTimeZone).DateTime),
-                    PollInterval = pollInterval,
-                };
+                _snapshot = _snapshot with { PollInterval = pollInterval };
             }
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested)
@@ -186,6 +251,21 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
         }
     }
 
+    private void RecordProgress(bool done, Cursor cursor)
+    {
+        var progress = cursor.Progress(_bounds, _clock.LocalTimeZone);
+        if (done)
+        {
+            _done = cursor;
+            _snapshot = _snapshot with { Done = progress };
+        }
+        else
+        {
+            _active = cursor;
+            _snapshot = _snapshot with { Active = progress };
+        }
+    }
+
     // Called only under _gate. Changing the period also invalidates the old
     // API identity, so late results cannot populate a different range.
     private void ResetAccount(GitHubApi? api)
@@ -196,7 +276,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
         _items.Clear();
         foreach (var waiter in _inFlight.Values) waiter.TrySetResult();
         _inFlight.Clear();
-        _loadedStart = null;
+        _active = _done = null;
         _lastRefresh = null;
         _snapshot = InboxSnapshot.Empty with
         {
@@ -259,7 +339,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
     }
 
     private List<Lookup> MergePage(GitHubApi api, IReadOnlyList<NotificationThread> threads,
-        HashSet<string> seen, bool retryUnavailable = false, bool warmFirstRows = false)
+        HashSet<string> seen, bool backfill = false, bool retryUnavailable = false, bool warmFirstRows = false)
     {
         var pending = new List<Lookup>();
         var changed = false;
@@ -280,7 +360,7 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                 var duplicate = !seen.Add(thread.Key);
                 var sameVersion = prior?.LastActivityAt == thread.LastActivityAt;
                 if (prior?.LastActivityAt > thread.LastActivityAt ||
-                    (sameVersion && (duplicate || _changedDuringRefresh.Contains(thread.Key))))
+                    (sameVersion && (backfill || duplicate || _changedDuringRefresh.Contains(thread.Key))))
                     continue;
 
                 var resurfaced = thread.Section == InboxSection.Inbox && prior is { Section: not InboxSection.Inbox };
@@ -433,6 +513,9 @@ public sealed class GitHubNotificationService : INotificationService, IDisposabl
                                 LastReadAt = current.LastReadAt > readAt ? current.LastReadAt : readAt,
                                 NewActivity = null,
                             };
+                            if (destination == InboxSection.Done && _active is { NextPage: not null } cursor &&
+                                cursor.Bounds.Contains(current.LastActivityAt))
+                                _active = cursor with { Removed = cursor.Removed + 1 };
                             if (_snapshot.IsRefreshing) _changedDuringRefresh.Add(requested.Key);
                             moved++;
                             PublishItems();

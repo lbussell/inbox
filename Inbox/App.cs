@@ -4,6 +4,7 @@ using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using static Microsoft.UI.Reactor.Factories;
 
+BrowserLink.Register();
 ReactorApp.Run<App>(
     new WindowSpec
     {

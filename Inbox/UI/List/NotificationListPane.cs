@@ -57,7 +57,6 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
                     p.Actions.SetSection((InboxSection)i);
             })
             .HAlign(HorizontalAlignment.Left)
-            .Margin(-12, 0, 0, 0)
             .AutomationId("InboxFilterSelectorBar")
             .AutomationName("Notification sections");
 
@@ -86,14 +85,14 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
         }
         var dates = DateRangePicker.Menu(p.Range, snapshot.PendingMoves == 0, ApplyRange, () => setEditing(true));
         var filters = ThreadFilterBar.Build(repositories, p.Filters, p.TextScale, p.Actions.SetFilters,
-            p.Range, dates, ClearFilters);
-        var toolbar = new List<Element> { header, filters };
+            p.Range, dates, ClearFilters, p.Actions.SetRepositoryPickerOpen);
+        var toolbar = new List<Element> { filters };
         if (editing && snapshot.PendingMoves == 0)
             toolbar.Add(Component<CustomDates, CustomDatesProps>(
                 new CustomDatesProps(p.Range, DateOnly.FromDateTime(p.Now.LocalDateTime), ApplyRange, () => setEditing(false))));
         if (p.Section == InboxSection.Read || snapshot.PendingMoves > 1)
             toolbar.Add(BulkAction(p));
-        var controls = VStack(6, toolbar.ToArray()).Padding(16, 6, 16, 10);
+        var controls = VStack(6, header.Margin(4, 6, 16, 0), VStack(6, toolbar.ToArray()).Margin(16, 0, 16, 10));
 
         var message = p.ActionError ?? snapshot.RefreshError;
         Element banner = message == null ? Empty() :
@@ -123,10 +122,9 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
                 Button("Stop", p.Actions.CancelMoves).SubtleButton().AutomationName("Stop moving notifications to Done"))
                 .HAlign(HorizontalAlignment.Right);
 
-        var count = p.List.Visible.Count;
-        var title = count != p.List.Total ? "Move shown to Done" :
-            p.Filters.IsActive ? "Move matches to Done" : "Move all to Done";
-        var waiting = !snapshot.CoversRange || snapshot.IsRefreshing;
+        var count = p.List.Matches.Count;
+        var title = p.Filters.IsActive ? "Move matches to Done" : "Move all to Done";
+        var waiting = !snapshot.Progress(p.Section).CoversRange || snapshot.IsRefreshing;
         return Button(HStack(6, Icon(FontIcon(Glyphs.Done, fontSize: 14)), TextBlock(title)), p.Actions.MoveAllToDone)
             .SubtleButton().MinHeight(32).Padding(8, 4)
             .HAlign(HorizontalAlignment.Right)
@@ -143,15 +141,17 @@ internal sealed class NotificationListPane : Component<NotificationListPaneProps
     {
         if (p.List.Rows.Count > 0)
             return Component<ThreadList, ThreadListProps>(new ThreadListProps(
-                p.List, p.Filters, p.SelectedThreadId, p.IsNarrowLayout, p.TextScale, p.Now, p.ListRef, p.Actions))
-                .WithKey($"{p.Section}-{p.Range}");
+                p.List, p.SelectedThreadId, p.IsNarrowLayout, p.Now, p.ListRef, p.Actions,
+                p.Snapshot.Progress(p.Section).HasEarlier && p.Snapshot.RefreshError == null &&
+                p.Section != InboxSection.Read && !p.Filters.IsActive, p.Snapshot.IsRefreshing))
+                .WithKey($"{p.Section}-{p.Range}-{p.Filters}");
 
         if (p.Snapshot.RefreshError != null && p.Snapshot.Threads.Count == 0)
             return Button("Retry", onClick: null).Command(p.RefreshCommand).AccentButton()
                 .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Top)
                 .Margin(16).AutomationId("BtnRetryLoad");
 
-        if ((!p.Snapshot.CoversRange && p.Snapshot.RefreshError == null) || p.CheckingMatches)
+        if ((!p.Snapshot.Progress(p.Section).CoversRange && p.Snapshot.RefreshError == null) || p.CheckingMatches)
             return VStack(12,
                 ProgressRing().Size(28, 28).HAlign(HorizontalAlignment.Center),
                 InboxTheme.SecondaryBody(!p.Filters.IsActive

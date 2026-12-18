@@ -14,7 +14,5 @@ internal static class Glyphs
     public const string Link = "\uE71B";
     public const string Open = "\uE8A7";
     public const string Clear = "\uE711";
-    public const string ChevronDown = "\uE70D";
-    public const string ChevronRight = "\uE76C";
     public const string Calendar = "\uE787";
 }

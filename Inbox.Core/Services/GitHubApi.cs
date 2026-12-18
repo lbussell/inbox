@@ -16,6 +16,7 @@ internal sealed record NotificationPage(
 internal sealed partial class GitHubApi
 {
     private const string Accept = "application/vnd.github+json";
+    internal const int PageSize = 50;
     private readonly GitHubClient _client;
 
     public GitHubApi(string token, IHttpClient http)
@@ -35,7 +36,7 @@ internal sealed partial class GitHubApi
         {
             ["all"] = "true",
             ["is_done"] = done ? "true" : "false",
-            ["per_page"] = "50",
+            ["per_page"] = PageSize.ToString(CultureInfo.InvariantCulture),
             ["page"] = page.ToString(CultureInfo.InvariantCulture),
             // GitHub's "since" is exclusive, with second precision. Include midnight.
             ["since"] = bounds.Start.AddSeconds(-1).UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),

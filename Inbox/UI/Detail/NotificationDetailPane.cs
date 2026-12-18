@@ -155,8 +155,9 @@ internal sealed class Conversation : Component<NotificationDetailPaneProps>
         }
 
         if (events.Length == 0) return feedback.VAlign(VerticalAlignment.Top);
-        var timeline = ActivityTimeline.Build(thread, entries, p.IsNarrowLayout ? 16 : 24, p.Layout.BadgeSize,
-            p.Actions.ReportError);
+        var timeline = Component<ActivityTimeline, ActivityTimelineProps>(
+            new ActivityTimelineProps(thread, entries, p.IsNarrowLayout ? 16 : 24, p.Layout.BadgeSize,
+                p.Actions.ReportError));
         return p.SortOrder == ActivitySortOrder.NewestFirst
             ? Grid(columns: [GridSize.Star(1)], rows: [GridSize.Star(1), GridSize.Auto],
                 timeline.Grid(0, 0), feedback.Grid(1, 0))

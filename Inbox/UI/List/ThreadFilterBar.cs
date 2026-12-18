@@ -14,7 +14,7 @@ internal static class ThreadFilterBar
         "Review requested", "Participating"];
 
     public static Element Build(string[] repositories, ThreadFilters filters, double scale, Action<ThreadFilters> change,
-        NotificationRange range, MenuFlyoutItemBase dates, Action clear)
+        NotificationRange range, MenuFlyoutItemBase dates, Action clear, Action<bool> repositoryPickerOpen)
     {
         var selected = Array.FindIndex(repositories,
             name => name.Equals(filters.Repository, StringComparison.OrdinalIgnoreCase));
@@ -24,6 +24,8 @@ internal static class ThreadFilterBar
                 var value = i == 0 ? null : repositories[i];
                 if (value != filters.Repository) change(filters with { Repository = value });
             })
+            .DropDownOpened(() => repositoryPickerOpen(true))
+            .DropDownClosed(() => repositoryPickerOpen(false))
             .HAlign(HorizontalAlignment.Stretch)
             .AutomationId("RepositoryFilter")
             .AutomationName("Filter by repository")

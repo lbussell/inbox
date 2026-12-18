@@ -33,7 +33,7 @@ public sealed class TimedLoadTests
         var counter = new Counter();
         using var service = new GitHubNotificationService(GitHubCli.GetTokenAsync, () => counter);
         var initial = new TaskCompletionSource<NotificationThread>(TaskCreationOptions.RunContinuationsAsynchronously);
-        long first = -1, firstGroup = -1;
+        long first = -1, firstPage = -1;
         var timer = Stopwatch.StartNew();
         service.Changed += () =>
         {
@@ -41,16 +41,18 @@ public sealed class TimedLoadTests
             if (snapshot.Threads.FirstOrDefault(t => t.Section == InboxSection.Inbox) is { } row &&
                 Interlocked.CompareExchange(ref first, timer.ElapsedMilliseconds, -1) == -1)
                 initial.TrySetResult(row);
-            if (snapshot.HasLoadedAllPages && !snapshot.IsRefreshing && initial.Task.IsCompleted)
-                Interlocked.CompareExchange(ref firstGroup, timer.ElapsedMilliseconds, -1);
+            if (!snapshot.IsRefreshing && initial.Task.IsCompleted)
+                Interlocked.CompareExchange(ref firstPage, timer.ElapsedMilliseconds, -1);
         };
         var refresh = service.RefreshAsync(false, ct);
+        var emptyPages = 0;
         while (await Task.WhenAny(initial.Task, refresh) == refresh && !initial.Task.IsCompleted)
         {
             await refresh;
             Assert.IsNull(service.Snapshot.RefreshError);
-            if (!service.Snapshot.HasEarlier) Assert.Inconclusive("No unread threads in the selected dates.");
-            refresh = service.LoadEarlierAsync(false, ct);
+            if (!service.Snapshot.Active.HasEarlier) Assert.Inconclusive("No unread threads in the selected dates.");
+            emptyPages++;
+            refresh = service.LoadEarlierAsync(InboxSection.Inbox, false, ct);
         }
         var thread = await initial.Task;
         var viewport = ThreadSearch.Filter(service.Snapshot.Threads, InboxSection.Inbox, ThreadFilters.Empty).Take(12).ToArray();
@@ -64,8 +66,9 @@ public sealed class TimedLoadTests
         timer.Stop();
         var data = service.Snapshot;
         var initialQueries = counter.Graph;
-        Console.WriteLine($"Initial summaries {firstGroup} ms. First viewport and index {timer.ElapsedMilliseconds} ms. " +
+        Console.WriteLine($"Initial summaries {firstPage} ms. First viewport and index {timer.ElapsedMilliseconds} ms. " +
             $"{counter.Pages} REST and {initialQueries} GraphQL requests including one timeline.");
+        Assert.IsLessThanOrEqualTo(2 * (emptyPages + 1), counter.Pages);
         Console.WriteLine($"Indexed {data.Threads.Count} threads including " +
             $"{data.Threads.Count(t => t.Section == InboxSection.Inbox)} unread. " +
             $"Resolved {data.Threads.Count(t => t.Details != null)} subjects.");
@@ -75,15 +78,15 @@ public sealed class TimedLoadTests
         Assert.IsLessThanOrEqualTo(24, data.Threads.Count(t => t.Details != null));
 
         var remaining = Stopwatch.StartNew();
-        await service.LoadEarlierAsync(true, ct);
+        await service.LoadEarlierAsync(InboxSection.Inbox, true, ct);
         remaining.Stop();
         var month = service.Snapshot;
-        Console.WriteLine($"Remaining month index {remaining.ElapsedMilliseconds} ms. {month.Threads.Count} rows " +
+        Console.WriteLine($"Explicit full-range lookup {remaining.ElapsedMilliseconds} ms. {month.Threads.Count} rows " +
             $"including {month.Threads.Count(t => t.Section == InboxSection.Inbox)} unread. " +
             $"{counter.Pages} REST and {counter.Graph} GraphQL requests total.");
         Assert.IsNull(month.RefreshError);
         Assert.AreEqual(initialQueries, counter.Graph, "Fetching older summaries should not fetch conversation details.");
-        Assert.IsTrue(month.CoversRange);
+        Assert.IsTrue(month.Active.CoversRange);
         Assert.IsTrue(month.Threads.All(t => bounds.Contains(t.LastActivityAt)));
 
         if (viewport.Length < 2) return;
