@@ -56,7 +56,7 @@ internal static class DetailHeader
 
         var more = Button(Icon(FontIcon(Glyphs.More, fontSize: 16)), onClick: null)
             .SubtleButton().Size(32, 32).Padding(6)
-            .Set(button => button.Flyout = ThreadActions.Menu(() => thread, actions, includeMoves: false))
+            .WithFlyout(ThreadActions.Menu(thread, actions, includeMoves: false))
             .AutomationId("BtnDetailMoreActions")
             .AutomationName("More actions").ToolTip("More actions");
 

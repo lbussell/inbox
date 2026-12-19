@@ -32,6 +32,7 @@ internal sealed class ThreadRow : Component<ThreadRowProps>
     {
         var summary = Preview(thread);
         return Border(Component<ThreadRow, ThreadRowProps>(new ThreadRowProps(thread, now, actions, summary)))
+            .WithContextFlyout(ThreadActions.Menu(thread, actions))
             .AutomationId($"Thread_{thread.Id}")
             .AutomationName(AccessibleName(thread, now, summary))
             .WithKey(thread.Id);

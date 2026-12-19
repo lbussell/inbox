@@ -51,9 +51,9 @@ internal sealed class ThreadList : Component<ThreadListProps>
             .AutomationId($"Group_{group.Group}");
     }
 
-    // Reactor's ListView<T> owns its ItemsSource and resets it on large
-    // inserts. WinUI needs one persistent observable source for range
-    // notifications and incremental inserts without losing the scroll anchor.
+    // Reactor preview.17's VirtualList estimates visible indexes from one row
+    // height. Its keyed lists also reset the source on large page inserts.
+    // Let WinUI report the measured range and keep the scroll anchor instead.
     private sealed class ThreadItems : ObservableCollection<string>, IItemsRangeInfo
     {
         private ThreadListProps _view = null!;
@@ -147,7 +147,7 @@ internal sealed class ThreadList : Component<ThreadListProps>
             {
                 if (_realized.Remove(previous)) previous.Dispose();
                 args.ItemContainer.Content = null;
-                args.ItemContainer.ContextFlyout = null;
+                args.ItemContainer.ClearValue(UIElement.ContextFlyoutProperty);
                 AutomationProperties.SetLabeledBy(args.ItemContainer, null);
             }
             args.Handled = true;
@@ -160,9 +160,6 @@ internal sealed class ThreadList : Component<ThreadListProps>
             var selectable = _rows[key].Thread != null;
             item.Padding = selectable ? new Thickness(0) : new Thickness(12, 0, 8, 0);
             item.IsEnabled = item.IsTabStop = selectable;
-            item.ContextFlyout = selectable
-                ? ThreadActions.Menu(() => _rows.GetValueOrDefault(key)?.Thread, _view.Actions)
-                : null;
             var host = new ReactorHostControl { HorizontalContentAlignment = HorizontalAlignment.Stretch };
             _realized.Add(host);
             host.Mount(ctx =>
@@ -175,6 +172,7 @@ internal sealed class ThreadList : Component<ThreadListProps>
                 return content.OnMountAdd(label => AutomationProperties.SetLabeledBy(item, label));
             });
             item.Content = host;
+            if (selectable) ThreadActions.BindRowMenu(item, host);
             args.ItemContainer = item;
             args.IsContainerPrepared = true;
         }

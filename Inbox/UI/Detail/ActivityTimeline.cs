@@ -53,14 +53,19 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
             .AutomationName($"{thread.Title}, activity timeline");
     }
 
-    // The container is the keyboard and pointer target. Get its data from
-    // the same source as the list, including after a sort or recycle.
-    private void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
+    private static void OnContainerContentChanging(ListViewBase sender, ContainerContentChangingEventArgs args)
     {
-        var entry = !args.InRecycleQueue && args.ItemIndex >= 0 && args.ItemIndex < Props.Entries.Count
-            ? Props.Entries[args.ItemIndex] as TimelineEntry.Event : null;
-        args.ItemContainer.ContextFlyout = entry == null ? null : ThreadActions.ActivityMenu(entry.Activity, Props.OnError);
-        args.ItemContainer.IsTabStop = entry != null;
+        var item = args.ItemContainer;
+        if (!args.InRecycleQueue && item.ContentTemplateRoot is ContentControl { Content: UIElement { ContextFlyout: not null } } host)
+        {
+            item.IsTabStop = true;
+            ThreadActions.BindRowMenu(item, host);
+        }
+        else
+        {
+            item.IsTabStop = false;
+            item.ClearValue(UIElement.ContextFlyoutProperty);
+        }
     }
 
     private static Element DayHeader(TimelineEntry.Day day) =>
@@ -122,6 +127,7 @@ internal sealed class ActivityTimeline : Component<ActivityTimelineProps>
 
         var actor = activity.Credits is { Authors.Count: > 1 } credits ? credits.Label : activity.Actor;
         return Border(row)
+            .WithContextFlyout(ThreadActions.ActivityMenu(activity, onError))
             .MaxWidth(ColumnMaxWidth).HAlign(HorizontalAlignment.Stretch)
             .PositionInSet(entry.Position, entry.Count).FullDescription(activity.Body)
             .AutomationId($"ActivityItem_{activity.Id}")
