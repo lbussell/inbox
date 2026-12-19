@@ -7,6 +7,7 @@ using Microsoft.UI.Reactor.Input;
 using Microsoft.UI.Reactor.Layout;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Inbox.UI.Detail;
@@ -56,7 +57,10 @@ internal static class DetailHeader
 
         var more = Button(Icon(FontIcon(Glyphs.More, fontSize: 16)), onClick: null)
             .SubtleButton().Size(32, 32).Padding(6)
-            .WithFlyout(ThreadActions.Menu(thread, actions, includeMoves: false))
+            .WithFlyout(ThreadActions.Menu(thread, actions, includeMoves: false) with
+            {
+                Placement = FlyoutPlacementMode.BottomEdgeAlignedRight,
+            })
             .AutomationId("BtnDetailMoreActions")
             .AutomationName("More actions").ToolTip("More actions");
 
